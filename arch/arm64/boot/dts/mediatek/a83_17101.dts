@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-2.0
+#include <generated/autoconf.h>
+#ifndef CONFIG_MTK_DTBO_FEATURE
+/dts-v1/;
+#endif
+
+#include "mt6763.dts"
+
+/ {
+	model = "OPPO A83 (17101)";
+};
+
+/* Match the original boot DTB before LK updates the DRAM map. */
+&memory {
+	reg = <0 0x40000000 0 0x3e1a0000>;
+};
+
+&msdc0 {
+	hw_dvfs = /bits/ 8 <1>;
+	status = "okay";
+};
+
+/* The A83 SD slot has a different detect and power setup from the BSP. */
+&msdc1 {
+	status = "disabled";
+};
