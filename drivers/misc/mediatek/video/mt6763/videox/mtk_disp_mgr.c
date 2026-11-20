@@ -97,6 +97,7 @@ static DEFINE_MUTEX(disp_session_lock);
 static dev_t mtk_disp_mgr_devno;
 static struct cdev *mtk_disp_mgr_cdev;
 static struct class *mtk_disp_mgr_class;
+static char a83_hwc_abi;
 
 static int mtk_disp_mgr_open(struct inode *inode, struct file *file)
 {
@@ -986,11 +987,68 @@ static int __frame_config(struct frame_queue_t *frame_node)
 	return 0;
 }
 
-static long _ioctl_frame_config(unsigned long arg)
+struct a83_disp_input_config {
+	u64 words[15];
+};
+
+struct a83_disp_frame_cfg {
+	u32 setter;
+	u32 session_id;
+	u32 input_layer_num;
+	struct a83_disp_input_config input_cfg[12];
+	u32 overlap_layer_num;
+	u32 const_layer_num;
+	struct a83_disp_input_config const_layer;
+	s32 output_en;
+	struct disp_output_config output_cfg;
+	u32 mode;
+	u32 present_fence_idx;
+	s32 prev_present_fence_fd;
+	u64 prev_present_fence_struct;
+	u32 tigger_mode;
+	u32 user;
+};
+
+static void a83_expand_input_config(struct disp_input_config *input, void *legacy)
+{
+	const size_t prefix = offsetof(struct disp_input_config, dim_color);
+
+	memmove(&input->dirty_roi_addr, (u8 *)legacy + prefix,
+		sizeof(struct a83_disp_input_config) - prefix);
+	memmove(input, legacy, prefix);
+	input->dim_color = 0;
+	input->ext_sel_layer = -1;
+}
+
+static void a83_expand_frame_config(struct disp_frame_cfg_t *frame)
+{
+	struct a83_disp_frame_cfg *legacy = (void *)frame;
+	const size_t tail = offsetof(struct a83_disp_frame_cfg, output_en);
+	int i;
+
+	BUILD_BUG_ON(sizeof(*legacy) != 1704);
+	BUILD_BUG_ON(offsetof(struct a83_disp_frame_cfg, present_fence_idx) != 0x68c);
+	BUILD_BUG_ON(offsetof(struct disp_input_config, dirty_roi_addr) != 88);
+	BUILD_BUG_ON(offsetof(struct disp_frame_cfg_t, ccorr_config) -
+		offsetof(struct disp_frame_cfg_t, output_en) != sizeof(*legacy) - tail);
+
+	/* Expand from the end so the original layer data remains available. */
+	memmove(&frame->output_en, &legacy->output_en, sizeof(*legacy) - tail);
+	a83_expand_input_config(&frame->const_layer[0], &legacy->const_layer);
+	memmove(&frame->overlap_layer_num, &legacy->overlap_layer_num, 2 * sizeof(u32));
+	for (i = ARRAY_SIZE(legacy->input_cfg) - 1; i >= 0; i--)
+		a83_expand_input_config(&frame->input_cfg[i], &legacy->input_cfg[i]);
+	memset(&frame->ccorr_config, 0, sizeof(frame->ccorr_config));
+	frame->res_idx = 0;
+}
+
+static long _ioctl_frame_config(struct file *file, unsigned long arg)
 {
 	void *ret_val = NULL;
 	struct frame_queue_t *frame_node;
 	struct disp_frame_cfg_t *frame_cfg;
+	bool legacy = READ_ONCE(file->private_data) == &a83_hwc_abi;
+	size_t size = legacy ? sizeof(struct a83_disp_frame_cfg) : sizeof(*frame_cfg);
 
 	frame_node = frame_queue_node_create();
 	if (IS_ERR_OR_NULL(frame_node)) {
@@ -1000,11 +1058,13 @@ static long _ioctl_frame_config(unsigned long arg)
 
 	frame_cfg = &frame_node->frame_cfg;	/* this is initialized correctly when get node from framequeue list */
 
-	if (copy_from_user(frame_cfg, (void __user *)arg, sizeof(*frame_cfg))) {
+	if (copy_from_user(frame_cfg, (void __user *)arg, size)) {
 		ret_val = ERR_PTR(-EFAULT);
 		pr_err("[FB Driver]: copy_from_user failed! line:%d\n", __LINE__);
 		goto Error;
 	}
+	if (legacy)
+		a83_expand_frame_config(frame_cfg);
 
 	if (disp_validate_ioctl_params(frame_cfg)) {
 		ret_val = ERR_PTR(-EINVAL);
@@ -1493,13 +1553,19 @@ long mtk_disp_mgr_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			return _ioctl_get_info(arg);
 		}
 	case DISP_IOCTL_GET_A83_SESSION_INFO:
-		return _ioctl_get_a83_session_info(arg);
+		ret = _ioctl_get_a83_session_info(arg);
+		if (!ret)
+			WRITE_ONCE(file->private_data, &a83_hwc_abi);
+		return ret;
 	case DISP_IOCTL_GET_DISPLAY_CAPS:
 		{
 			return _ioctl_get_display_caps(arg);
 		}
 	case DISP_IOCTL_GET_A83_DISPLAY_CAPS:
-		return _ioctl_get_a83_display_caps(arg);
+		ret = _ioctl_get_a83_display_caps(arg);
+		if (!ret)
+			WRITE_ONCE(file->private_data, &a83_hwc_abi);
+		return ret;
 	case DISP_IOCTL_GET_VSYNC_FPS:
 		{
 			return _ioctl_get_vsync(arg);
@@ -1518,7 +1584,7 @@ long mtk_disp_mgr_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		}
 	case DISP_IOCTL_FRAME_CONFIG:
 		{
-			return _ioctl_frame_config(arg);
+			return _ioctl_frame_config(file, arg);
 		}
 	case DISP_IOCTL_WAIT_ALL_JOBS_DONE:
 		return _ioctl_wait_all_jobs_done(arg);
