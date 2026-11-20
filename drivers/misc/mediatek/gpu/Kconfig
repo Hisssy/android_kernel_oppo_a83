@@ -22,6 +22,13 @@ config MTK_GPU_COMMON_DVFS_SUPPORT
 	  It is nice method to save power.
 	  It is recommended to enable it when MTK_GPU_SUPPORT is enabled.
 
+config MTK_GED_A40
+	bool "Support the OPPO A83 A.40 GED bridge ABI"
+	depends on MTK_GPU_SUPPORT
+	help
+	  Select the ColorOS A.40 graphics metadata and timestamp commands.
+	  Their command numbers overlap with the newer GED bridge ABI.
+
 config MTK_GPU_R5P0
 	bool "Force to use r5p0 driver"
 	default n

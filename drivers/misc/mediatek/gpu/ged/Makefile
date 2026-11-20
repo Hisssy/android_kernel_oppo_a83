@@ -135,3 +135,5 @@ ged-y += \
 	src/ged_fdvfs.o \
 	src/ged_gpu_tuner.o
 
+ged-$(CONFIG_MTK_GED_A40) += src/ged_a40.o
+

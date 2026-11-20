@@ -45,6 +45,9 @@
 #include "ged_fdvfs.h"
 
 #include "ged_ge.h"
+#ifdef CONFIG_MTK_GED_A40
+#include "ged_a40.h"
+#endif
 #include "ged_gpu_tuner.h"
 
 #define GED_DRIVER_DEVICE_NAME "ged"
@@ -111,6 +114,14 @@ static long ged_dispatch(struct file *pFile, GED_BRIDGE_PACKAGE *psBridgePackage
 	void *pvIn = NULL, *pvOut = NULL;
 	typedef int (ged_bridge_func_type)(void *, void *);
 	ged_bridge_func_type* pFunc = NULL;
+#ifdef CONFIG_MTK_GED_A40
+	unsigned int command = GED_GET_BRIDGE_ID(psBridgePackageKM->ui32FunctionID);
+	bool a40_ge = command >= GED_A40_GE_ALLOC && command <= GED_A40_GPU_TIMESTAMP;
+
+	if (a40_ge && (psBridgePackageKM->i32InBufferSize > GED_A40_BRIDGE_MAX ||
+		       psBridgePackageKM->i32OutBufferSize > GED_A40_BRIDGE_MAX))
+		return -EINVAL;
+#endif
 
 	/* We make sure the both size are GE 0 integer.
 	 */
@@ -136,6 +147,24 @@ static long ged_dispatch(struct file *pFile, GED_BRIDGE_PACKAGE *psBridgePackage
 			if (pvOut == NULL)
 				goto dispatch_exit;
 		}
+
+#ifdef CONFIG_MTK_GED_A40
+		if (a40_ge) {
+			ret = ged_a40_ge_dispatch(pFile, command,
+				pvIn, psBridgePackageKM->i32InBufferSize,
+				pvOut, psBridgePackageKM->i32OutBufferSize);
+			if (!ret && ged_copy_to_user(psBridgePackageKM->pvParamOut, pvOut,
+						    psBridgePackageKM->i32OutBufferSize)) {
+				int *result = pvOut;
+
+				if (command <= GED_A40_GE_RETAIN && result[1] == GED_OK)
+					ged_a40_ge_undo_ref(pFile, command == GED_A40_GE_ALLOC ?
+							   result[0] : *(int *)pvIn);
+				ret = -EFAULT;
+			}
+			goto dispatch_exit;
+		}
+#endif
 
 		/* Make sure that the UM will never break the KM.
 		 * Check IO size are both matched the size of IO sturct.
