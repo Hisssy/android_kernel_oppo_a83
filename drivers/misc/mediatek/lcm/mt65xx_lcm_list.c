@@ -34,6 +34,9 @@ LCM_DSI_MODE_CON lcm_dsi_mode;
 #endif
 
 LCM_DRIVER *lcm_driver_list[] = {
+#if defined(OPPO17051_TIANMA_FT8006M_720P_DSI_VDO)
+	&oppo17051_tianma_ft8006m_720p_dsi_vdo_lcm_drv,
+#endif
 //prize add by lipengpeng 20191203 start
 #if defined(FT8719_FHDPLUSE2340_DSI_VDO_AUO)
 	&ft8719_fhdpluse2340_dsi_vdo_auo_lcm_drv,

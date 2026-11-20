@@ -16,6 +16,7 @@
 
 
 #include <lcm_drv.h>
+extern LCM_DRIVER oppo17051_tianma_ft8006m_720p_dsi_vdo_lcm_drv;
 extern LCM_DRIVER ft8719_fhdpluse2340_dsi_vdo_auo_lcm_drv;
 /* prize added by chenjiaxi, add lcm, 20190111-start */
 extern LCM_DRIVER ili9881c_hd_dsi_vdo_cmi_ata_lcm_drv;

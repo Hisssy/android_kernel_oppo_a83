@@ -49,6 +49,7 @@ long disp_dts_gpio_init(struct platform_device *pdev);
  *  @return         - 0 for OK, otherwise returns PTR_ERR(pdev).
  */
 long disp_dts_gpio_select_state(enum DTS_GPIO_STATE s);
+long disp_dts_gpio_select_state_name(const char *name);
 
 /* repo of initialization */
 #ifdef CONFIG_MTK_LEGACY

@@ -31,7 +31,7 @@ static const char *this_state_name[DTS_GPIO_STATE_MAX] = {
 };
 
 /* pinctrl implementation */
-static long _set_state(const char *name)
+long disp_dts_gpio_select_state_name(const char *name)
 {
 	long ret = 0;
 	struct pinctrl_state *pState = 0;
@@ -49,7 +49,7 @@ static long _set_state(const char *name)
 	}
 
 	/* select state! */
-	pinctrl_select_state(this_pctrl, pState);
+	ret = pinctrl_select_state(this_pctrl, pState);
 
 exit:
 	return ret; /* Good! */
@@ -80,5 +80,5 @@ long disp_dts_gpio_select_state(enum DTS_GPIO_STATE s)
 		pr_err("GPIO STATE is invalid,state=%d\n", (unsigned int)s);
 		return -1;
 	}
-	return _set_state(this_state_name[s]);
+	return disp_dts_gpio_select_state_name(this_state_name[s]);
 }
