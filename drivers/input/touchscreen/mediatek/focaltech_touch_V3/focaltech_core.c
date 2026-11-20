@@ -86,6 +86,7 @@ static void fts_release_all_finger(void);
 *****************************************************************************/
 static const struct i2c_device_id fts_tpd_id[] = {{FTS_DRIVER_NAME, 0}, {} };
 static const struct of_device_id fts_dt_match[] = {
+    {.compatible = "focal-ft8006"},
     {.compatible = "mediatek,cap_touch"},
     {.compatible = "focaltech,ft3327"},
     {},
@@ -191,13 +192,17 @@ static int fts_get_ic_information(struct fts_ts_data *ts_data)
     u32 id_cmd_len = 0;
     struct i2c_client *client = ts_data->client;
 
-    ts_data->ic_info.is_incell = FTS_CHIP_IDC;
-    ts_data->ic_info.hid_supported = FTS_HID_SUPPORTTED;
+    ts_data->ic_info.is_incell = ts_data->ft8006 || FTS_CHIP_IDC;
+    ts_data->ic_info.hid_supported = !ts_data->ft8006 && FTS_HID_SUPPORTTED;
     do {
         ret = fts_i2c_read_reg(client, FTS_REG_CHIP_ID, &chip_id[0]);
-        ret = fts_i2c_read_reg(client, FTS_REG_CHIP_ID2, &chip_id[1]);
+        if (ret >= 0)
+            ret = fts_i2c_read_reg(client, FTS_REG_CHIP_ID2, &chip_id[1]);
         if ((ret < 0) || (0x0 == chip_id[0]) || (0x0 == chip_id[1])) {
             FTS_DEBUG("i2c read invalid, read:0x%02x%02x", chip_id[0], chip_id[1]);
+        } else if (ts_data->ft8006 &&
+                   (chip_id[0] != 0x80 || chip_id[1] != 0x06)) {
+            FTS_DEBUG("unexpected FT8006 chip id:0x%02x%02x", chip_id[0], chip_id[1]);
         } else {
             ret = fts_get_chip_types(ts_data, chip_id[0], chip_id[1], VALID);
             if (!ret)
@@ -211,6 +216,9 @@ static int fts_get_ic_information(struct fts_ts_data *ts_data)
     } while ((cnt * INTERVAL_READ_REG) < TIMEOUT_READ_REG);
 
     if ((cnt * INTERVAL_READ_REG) >= TIMEOUT_READ_REG) {
+        if (ts_data->ft8006)
+            return -ENODEV;
+
         FTS_INFO("fw is invalid, need read boot id");
         if (ts_data->ic_info.hid_supported) {
             fts_i2c_hid2std(client);
@@ -286,9 +294,15 @@ void fts_tp_state_recovery(struct i2c_client *client)
 int fts_reset_proc(int hdelayms)
 {
     FTS_FUNC_ENTER();
-    tpd_gpio_output(GTP_RST_PORT, 0);
-    msleep(5);
-    tpd_gpio_output(GTP_RST_PORT, 1);
+    if (fts_data->ft8006) {
+        gpio_set_value_cansleep(fts_data->reset_gpio, 0);
+        msleep(5);
+        gpio_set_value_cansleep(fts_data->reset_gpio, 1);
+    } else {
+        tpd_gpio_output(GTP_RST_PORT, 0);
+        msleep(5);
+        tpd_gpio_output(GTP_RST_PORT, 1);
+    }
     if (hdelayms) {
         msleep(hdelayms);
     }
@@ -737,22 +751,27 @@ static irqreturn_t tpd_eint_interrupt_handler(int irq, void *dev_id)
 *****************************************************************************/
 static int tpd_irq_registration(struct fts_ts_data *ts_data)
 {
-    struct device_node *node = NULL;
-    int ret = 0;
+    unsigned long flags = 0;
 
-    node = of_find_matching_node(node, touch_of_match);
-    if (NULL == node) {
-        FTS_ERROR("Can not find touch eint device node!");
-        return -ENODATA;
+    if (ts_data->ft8006) {
+        ts_data->irq = ts_data->client->irq;
+    } else {
+        struct device_node *node;
+
+        tpd_gpio_as_int(tpd_int_gpio_number);
+        node = of_find_matching_node(NULL, touch_of_match);
+        if (!node)
+            return -ENODATA;
+        ts_data->irq = irq_of_parse_and_map(node, 0);
+        of_node_put(node);
+        ts_data->client->irq = ts_data->irq;
+        flags = IRQF_TRIGGER_FALLING;
     }
 
-    ts_data->irq = irq_of_parse_and_map(node, 0);
-    ts_data->client->irq = ts_data->irq;
-    FTS_INFO("IRQ request succussfully, irq:%d client:%d", ts_data->irq, ts_data->client->irq);
-    ret = request_irq(ts_data->irq, tpd_eint_interrupt_handler,
-                      IRQF_TRIGGER_FALLING, "TOUCH_PANEL-eint", NULL);
-
-    return ret;
+    if (ts_data->irq <= 0)
+        return -EINVAL;
+    return request_irq(ts_data->irq, tpd_eint_interrupt_handler,
+                       flags, "TOUCH_PANEL-eint", ts_data);
 }
 
 /*****************************************************************************
@@ -770,12 +789,11 @@ static int touch_event_handler(void *unused)
 
     sched_setscheduler(current, SCHED_RR, &param);
     do {
-        set_current_state(TASK_INTERRUPTIBLE);
-        wait_event_interruptible(waiter, tpd_flag != 0);
+        wait_event_interruptible(waiter, tpd_flag || kthread_should_stop());
+        if (kthread_should_stop())
+            break;
 
         tpd_flag = 0;
-
-        set_current_state(TASK_RUNNING);
 
         FTS_DEBUG("touch_event_handler start");
 #if FTS_PSENSOR_EN
@@ -897,6 +915,7 @@ static int tpd_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	u8 ctp_fw_version;
 #endif
     struct fts_ts_data *ts_data;
+    u32 max_points;
 
     FTS_FUNC_ENTER();
 	if (tpd_load_status == 1){
@@ -909,9 +928,28 @@ static int tpd_probe(struct i2c_client *client, const struct i2c_device_id *id)
         return -ENOMEM;
     }
 
-    fts_data = ts_data;
     ts_data->client = client;
     ts_data->input_dev = tpd->dev;
+    ts_data->ft8006 = of_device_is_compatible(client->dev.of_node, "focal-ft8006");
+    if (ts_data->ft8006) {
+        if (client->addr != FTS_I2C_SLAVE_ADDR || client->irq <= 0)
+            return -EINVAL;
+        ret = of_property_read_u32(client->dev.of_node,
+                                   "touchpanel,max-num-support", &max_points);
+        if (ret)
+            return ret;
+        if (max_points < 2 || max_points > FTS_MAX_POINTS_SUPPORT)
+            return -EINVAL;
+        tpd_dts_data.touch_max_num = max_points;
+        ts_data->reset_gpio = of_get_named_gpio(client->dev.of_node, "reset-gpio", 0);
+        if (ts_data->reset_gpio < 0)
+            return ts_data->reset_gpio;
+        ret = devm_gpio_request_one(&client->dev, ts_data->reset_gpio,
+                                    GPIOF_OUT_INIT_HIGH, "ft8006-reset");
+        if (ret)
+            return ret;
+    }
+    fts_data = ts_data;
 
     if (client->addr != FTS_I2C_SLAVE_ADDR) {
         FTS_INFO("[TPD]Change i2c addr 0x%02x to %x", client->addr, FTS_I2C_SLAVE_ADDR);
@@ -930,18 +968,34 @@ static int tpd_probe(struct i2c_client *client, const struct i2c_device_id *id)
     /* Init I2C */
     fts_i2c_init();
 
-    ret = fts_input_init(ts_data);
-    if (ret) {
-        FTS_ERROR("fts input initialize fail");
-        goto err_input_init;
-    }
-
     fts_reset_proc(200);
     ret = fts_get_ic_information(ts_data);
     if (ret) {
         FTS_ERROR("not focal IC, unregister driver");
         goto err_input_init;
     }
+
+    ret = fts_input_init(ts_data);
+    if (ret) {
+        FTS_ERROR("fts input initialize fail");
+        goto err_input_init;
+    }
+
+    ts_data->thread_tpd = kthread_run(touch_event_handler, NULL, TPD_DEVICE);
+    if (IS_ERR(ts_data->thread_tpd)) {
+        ret = PTR_ERR(ts_data->thread_tpd);
+        goto err_input_init;
+    }
+
+    ret = tpd_irq_registration(ts_data);
+    if (ret) {
+        FTS_ERROR("request irq failed: %d", ret);
+        goto err_irq_req;
+    }
+
+    /* The FT8006 binding uses the existing controller firmware. */
+    if (ts_data->ft8006)
+        goto bound;
 
 #if FTS_APK_NODE_EN
     ret = fts_create_apk_debug_channel(ts_data);
@@ -990,24 +1044,6 @@ static int tpd_probe(struct i2c_client *client, const struct i2c_device_id *id)
     }
 #endif
 
-    ts_data->thread_tpd = kthread_run(touch_event_handler, 0, TPD_DEVICE);
-    if (IS_ERR(ts_data->thread_tpd)) {
-        ret = PTR_ERR(ts_data->thread_tpd);
-        FTS_ERROR("[TPD]Failed to create kernel thread_tpd,ret:%d", ret);
-        ts_data->thread_tpd = NULL;
-        goto err_input_init;
-    }
-
-    FTS_DEBUG("[TPD]Touch Panel Device Probe %s!", (ret < 0) ? "FAIL" : "PASS");
-
-    /* Configure gpio to irq and request irq */
-    tpd_gpio_as_int(tpd_int_gpio_number);
-    ret = tpd_irq_registration(ts_data);
-    if (ret) {
-        FTS_ERROR("request irq failed");
-        goto err_irq_req;
-    }
-
 #if FTS_AUTO_UPGRADE_EN
     ret = fts_fwupg_init(ts_data);
     if (ret) {
@@ -1024,22 +1060,24 @@ static int tpd_probe(struct i2c_client *client, const struct i2c_device_id *id)
     strcpy(current_tp_info.vendor,"Focaltech");
     sprintf(current_tp_info.more,"%d*%d",1440,720);
 #endif
+bound:
+    i2c_set_clientdata(client, ts_data);
     tpd_load_status = 1;
+    FTS_INFO("touch controller bound, IRQ %d, %u slots",
+             ts_data->irq, tpd_dts_data.touch_max_num);
     FTS_DEBUG("TPD_RES_Y:%d", (int)TPD_RES_Y);
     FTS_FUNC_EXIT();
     return 0;
 
 err_irq_req:
-    if (ts_data->thread_tpd) {
-        kthread_stop(ts_data->thread_tpd);
-        ts_data->thread_tpd = NULL;
-    }
+    kthread_stop(ts_data->thread_tpd);
 err_input_init:
     if (ts_data->ts_workqueue)
         destroy_workqueue(ts_data->ts_workqueue);
     kfree_safe(ts_data->point_buf);
     kfree_safe(ts_data->events);
-    devm_kfree(&client->dev, ts_data);
+    fts_i2c_exit();
+    fts_data = NULL;
 
     FTS_FUNC_EXIT();
     return ret;
@@ -1058,6 +1096,11 @@ static int tpd_remove(struct i2c_client *client)
     struct fts_ts_data *ts_data = i2c_get_clientdata(client);
 
     FTS_FUNC_ENTER();
+
+    free_irq(ts_data->irq, ts_data);
+    kthread_stop(ts_data->thread_tpd);
+    if (ts_data->ft8006)
+        goto release_data;
 
 #if FTS_TEST_EN
     fts_test_exit(client);
@@ -1092,13 +1135,16 @@ static int tpd_remove(struct i2c_client *client)
     fts_gesture_exit(client);
 #endif
 
+release_data:
+    if (ts_data->ts_workqueue)
+        destroy_workqueue(ts_data->ts_workqueue);
     fts_i2c_exit();
 
     kfree_safe(ts_data->point_buf);
     kfree_safe(ts_data->events);
 
-    if (ts_data->ts_workqueue)
-        destroy_workqueue(ts_data->ts_workqueue);
+    tpd_load_status = 0;
+    fts_data = NULL;
 
     FTS_FUNC_EXIT();
 
@@ -1124,6 +1170,10 @@ static int tpd_local_init(void)
         FTS_ERROR("[TPD]: Unable to add fts i2c driver!!");
         FTS_FUNC_EXIT();
         return -1;
+    }
+    if (!tpd_load_status) {
+        i2c_del_driver(&tpd_i2c_driver);
+        return -ENODEV;
     }
 
     if (tpd_dts_data.use_tpd_button) {
@@ -1172,7 +1222,7 @@ static void tpd_suspend(struct device *h)
 
     FTS_FUNC_ENTER();
 
-    if (ts_data->suspended) {
+    if (!ts_data || ts_data->suspended) {
         FTS_INFO("Already in suspend state");
         return;
     }
@@ -1191,7 +1241,8 @@ static void tpd_suspend(struct device *h)
 #endif
 
 #if FTS_ESDCHECK_EN
-    fts_esdcheck_suspend();
+    if (!ts_data->ft8006)
+        fts_esdcheck_suspend();
 #endif
 
 #if FTS_GESTURE_EN
@@ -1241,7 +1292,7 @@ static void tpd_resume(struct device *h)
 
     FTS_FUNC_ENTER();
 
-    if (!ts_data->suspended) {
+    if (!ts_data || !ts_data->suspended) {
         FTS_DEBUG("Already in awake state");
         return;
     }
@@ -1267,7 +1318,8 @@ static void tpd_resume(struct device *h)
     fts_tp_state_recovery(ts_data->client);
 
 #if FTS_ESDCHECK_EN
-    fts_esdcheck_resume();
+    if (!ts_data->ft8006)
+        fts_esdcheck_resume();
 #endif
 
 #if FTS_GESTURE_EN
