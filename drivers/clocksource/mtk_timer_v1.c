@@ -286,6 +286,10 @@ void mt_gpt_clkevt_aee_dump(void)
 	aee_sram_fiq_log(gpt_clkevt_aee_dump_buf);
 
 	/* global gpt status */
+	if (!AP_XGPT_BASE || !dev->base_addr) {
+		aee_sram_fiq_log("[GPT] registers unavailable\n");
+		return;
+	}
 
 	memset(gpt_clkevt_aee_dump_buf, 0, sizeof(gpt_clkevt_aee_dump_buf));
 	snprintf(gpt_clkevt_aee_dump_buf, sizeof(gpt_clkevt_aee_dump_buf),
