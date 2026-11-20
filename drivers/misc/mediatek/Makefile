@@ -86,6 +86,7 @@ obj-$(CONFIG_MTK_CHIP) += chip/
 obj-$(CONFIG_MTK_DEVAPC_DRIVER) += devapc/
 obj-$(CONFIG_MTK_TRNG_DRIVER) += trng/
 obj-y += devinfo/
+obj-$(CONFIG_MTK_A83_PROJECT_INFO) += a83_project_info.o
 obj-$(CONFIG_CRYPTO_DEV_DX_CC63P) += dxcc/
 obj-$(CONFIG_MTK_LCM) += lcm/
 obj-$(CONFIG_MTK_LCM) += ext_disp/

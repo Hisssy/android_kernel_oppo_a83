@@ -541,6 +541,13 @@ config MTK_CPU_STRESS
 	  If you are not sure about this, do not set it to y.
 
 #source "drivers/misc/mediatek/devinfo/Kconfig"
+
+config MTK_A83_PROJECT_INFO
+	bool "Export the OPPO A83 project information"
+	depends on OF && PROC_FS
+	help
+	  Publish the project, PCB, modem and operator values supplied by LK
+	  in the OPPO project device-tree node for A.40 init.
 #source "drivers/misc/mediatek/dynamic_boost/Kconfig"
 source "drivers/misc/mediatek/exm/Kconfig"
 source "drivers/misc/mediatek/gud/Kconfig"
