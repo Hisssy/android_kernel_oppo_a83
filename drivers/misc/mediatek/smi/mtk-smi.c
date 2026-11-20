@@ -1411,13 +1411,21 @@ static int smi_probe(struct platform_device *pdev)
 	}
 
 	if (enable_bw_optimization) {
+		struct device_node *common_node = pdev->dev.of_node;
 		struct device_node *of_node = NULL;
+		bool legacy_larbs = IS_ENABLED(CONFIG_MACH_MT6763) &&
+			!of_find_property(common_node, "larbs", NULL);
 
 		for (i = 0; i < SMI_REG_REGION_MAX; i++) {
 			if (i == SMI_COMMON_REG_INDX)
-				smi_dev->regs[i] = (void *)of_iomap(pdev->dev.of_node, 0);
-			else { /* larb */
-				of_node = of_parse_phandle(pdev->dev.of_node, "larbs", i);
+				smi_dev->regs[i] = (void *)of_iomap(common_node, 0);
+			else if (legacy_larbs) {
+				/* Older MT6763 DTs list common first, then LARB 0-3. */
+				smi_dev->regs[i] = (void *)of_iomap(common_node, i + 1);
+				smi_larb_dev[i]->of_node = common_node;
+				smi_larb_dev[i]->reg = smi_dev->regs[i];
+			} else { /* larb */
+				of_node = of_parse_phandle(common_node, "larbs", i);
 				smi_dev->regs[i] = (void *)of_iomap(of_node, 0);
 				smi_larb_dev[i]->of_node = of_node;
 				smi_larb_dev[i]->reg = (void *)of_iomap(of_node, 0);
