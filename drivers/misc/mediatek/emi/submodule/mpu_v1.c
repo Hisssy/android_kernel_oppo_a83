@@ -19,6 +19,7 @@
 #include <linux/of.h>
 #include <linux/of_irq.h>
 #include <linux/printk.h>
+#include <linux/kmsg_dump.h>
 #include <mt-plat/sync_write.h>
 #include <mt-plat/mtk_io.h>
 #include <mt-plat/mtk_meminfo.h>
@@ -388,6 +389,18 @@ mpu_store_end:
 DRIVER_ATTR(mpu_config, 0644, mpu_show, mpu_store);
 
 #if ENABLE_AP_REGION
+static bool trace_boot_regions;
+core_param(emi_mpu_trace_boot, trace_boot_regions, bool, 0400);
+
+static void trace_boot_region(const char *phase, unsigned int region)
+{
+	u32 start = emi_mpu_smc_read(EMI_MPU_SA(region));
+	u32 end = emi_mpu_smc_read(EMI_MPU_EA(region));
+
+	pr_notice("[MPU] boot trace %s R%u raw start=%#x end=%#x\n",
+		  phase, region, start, end);
+}
+
 static void protect_ap_region(void)
 {
 	struct emi_region_info_t region_info;
@@ -454,7 +467,17 @@ void mpu_init(struct platform_driver *emi_ctrl, struct platform_device *pdev)
 	}
 
 #if ENABLE_AP_REGION
+	if (trace_boot_regions) {
+		trace_boot_region("before AP init", 22);
+		trace_boot_region("before AP init", AP_REGION_ID);
+	}
 	protect_ap_region();
+	if (trace_boot_regions) {
+		trace_boot_region("after AP init", 22);
+		trace_boot_region("after AP init", AP_REGION_ID);
+		/* Save this snapshot separately from the rolling console. */
+		kmsg_dump(KMSG_DUMP_OOPS);
+	}
 #endif
 
 #ifdef ENABLE_MPU_SLVERR
