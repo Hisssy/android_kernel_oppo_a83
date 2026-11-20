@@ -1505,96 +1505,99 @@ int check_disp_info(struct disp_layer_info *disp_info)
 	return 0;
 }
 
-int set_disp_info(struct disp_layer_info *disp_info_user, int debug_mode)
+/* A.40 uses the layer layout that predates layer_caps. */
+#define A83_LAYER_BYTES offsetof(struct layer_config, layer_caps)
+
+static int import_layer_config(struct layer_config *dst, const struct layer_config *src,
+			       int count, enum layering_buffer_layout layout)
 {
+	int i;
 
-	memcpy(&layering_info, disp_info_user, sizeof(struct disp_layer_info));
-
-	if (layering_info.layer_num[0]) {
-		layering_info.input_config[0] =
-			kzalloc(sizeof(struct layer_config) * layering_info.layer_num[0], GFP_KERNEL);
-
-		if (layering_info.input_config[0] == NULL) {
-			DISPERR("[HRT]: alloc input config 0 fail, layer_num:%d\n",
-				layering_info.layer_num[0]);
-			return -EFAULT;
-		}
-
-		if (debug_mode) {
-			memcpy(layering_info.input_config[0], disp_info_user->input_config[0],
-				sizeof(struct layer_config) * layering_info.layer_num[0]);
-		} else {
-			if (copy_from_user(layering_info.input_config[0], disp_info_user->input_config[0],
-				sizeof(struct layer_config) * layering_info.layer_num[0])) {
-				DISPERR("[FB]: copy_from_user failed! line:%d\n", __LINE__);
-				return -EFAULT;
-			}
-		}
+	if (layout == LAYERING_KERNEL) {
+		memcpy(dst, src, count * sizeof(*dst));
+		return 0;
 	}
+	if (layout == LAYERING_USER_NATIVE)
+		return copy_from_user(dst, (const void __user *)src,
+				      count * sizeof(*dst)) ? -EFAULT : 0;
 
-	if (layering_info.layer_num[1]) {
-		layering_info.input_config[1] =
-			kzalloc(sizeof(struct layer_config) * layering_info.layer_num[1], GFP_KERNEL);
-		if (layering_info.input_config[1] == NULL) {
-			DISPERR("[HRT]: alloc input config 1 fail, layer_num:%d\n",
-				layering_info.layer_num[1]);
+	BUILD_BUG_ON(A83_LAYER_BYTES != 36);
+	for (i = 0; i < count; i++)
+		if (copy_from_user(&dst[i], (const u8 __user *)src + i * A83_LAYER_BYTES,
+				   A83_LAYER_BYTES))
 			return -EFAULT;
-		}
+	return 0;
+}
 
-		if (debug_mode) {
-			memcpy(layering_info.input_config[1], disp_info_user->input_config[1],
-				sizeof(struct layer_config) * layering_info.layer_num[1]);
-		} else {
-			if (copy_from_user(layering_info.input_config[1], disp_info_user->input_config[1],
-				sizeof(struct layer_config) * layering_info.layer_num[1])) {
-				DISPERR("[FB]: copy_from_user failed! line:%d\n", __LINE__);
-				return -EFAULT;
-			}
-		}
+static int export_layer_config(struct layer_config *dst, const struct layer_config *src,
+			       int count, enum layering_buffer_layout layout)
+{
+	int i;
+
+	if (layout == LAYERING_KERNEL) {
+		memcpy(dst, src, count * sizeof(*src));
+		return 0;
+	}
+	if (layout == LAYERING_USER_NATIVE)
+		return copy_to_user((void __user *)dst, src, count * sizeof(*src)) ? -EFAULT : 0;
+
+	for (i = 0; i < count; i++)
+		if (copy_to_user((u8 __user *)dst + i * A83_LAYER_BYTES, &src[i],
+				 A83_LAYER_BYTES))
+			return -EFAULT;
+	return 0;
+}
+
+static int set_disp_info(struct disp_layer_info *disp_info_user, enum layering_buffer_layout layout)
+{
+	int i;
+
+	layering_info = *disp_info_user;
+	memset(layering_info.input_config, 0, sizeof(layering_info.input_config));
+	for (i = 0; i < ARRAY_SIZE(layering_info.input_config); i++) {
+		int count = layering_info.layer_num[i];
+		struct layer_config *input;
+
+		if (!count)
+			continue;
+		input = kcalloc(count, sizeof(*input), GFP_KERNEL);
+		if (!input)
+			goto free_input;
+		layering_info.input_config[i] = input;
+		if (import_layer_config(input, disp_info_user->input_config[i], count, layout))
+			goto free_input;
 	}
 
 	l_rule_info->disp_path = HRT_PATH_UNKNOWN;
 	return 0;
+
+free_input:
+	for (; i >= 0; i--)
+		kfree(layering_info.input_config[i]);
+	return -EFAULT;
 }
 
-int copy_layer_info_to_user(struct disp_layer_info *disp_info_user, int debug_mode)
+static int copy_layer_info_to_user(struct disp_layer_info *disp_info_user,
+				   enum layering_buffer_layout layout)
 {
-	int ret = 0;
+	int i, ret = 0;
 
 	disp_info_user->hrt_num = layering_info.hrt_num;
-	if (layering_info.layer_num[0] > 0) {
-		disp_info_user->gles_head[0] = layering_info.gles_head[0];
-		disp_info_user->gles_tail[0] = layering_info.gles_tail[0];
+	for (i = 0; i < ARRAY_SIZE(layering_info.input_config); i++) {
+		struct layer_config *input = layering_info.input_config[i];
+		int count = layering_info.layer_num[i];
 
-		if (debug_mode) {
-			memcpy(disp_info_user->input_config[0], layering_info.input_config[0],
-				sizeof(struct layer_config) * disp_info_user->layer_num[0]);
-		} else {
-			if (copy_to_user(disp_info_user->input_config[0], layering_info.input_config[0],
-				sizeof(struct layer_config) * layering_info.layer_num[0])) {
-				DISPERR("[FB]: copy_to_user failed! line:%d\n", __LINE__);
-				ret = -EFAULT;
-			}
-			kfree(layering_info.input_config[0]);
-		}
+		if (count <= 0)
+			continue;
+		disp_info_user->gles_head[i] = layering_info.gles_head[i];
+		disp_info_user->gles_tail[i] = layering_info.gles_tail[i];
+		if (layout == LAYERING_KERNEL)
+			count = disp_info_user->layer_num[i];
+		if (export_layer_config(disp_info_user->input_config[i], input, count, layout))
+			ret = -EFAULT;
+		if (layout != LAYERING_KERNEL)
+			kfree(input);
 	}
-
-	if (layering_info.layer_num[1] > 0) {
-		disp_info_user->gles_head[1] = layering_info.gles_head[1];
-		disp_info_user->gles_tail[1] = layering_info.gles_tail[1];
-		if (debug_mode) {
-			memcpy(disp_info_user->input_config[1], layering_info.input_config[1],
-			sizeof(struct layer_config) * disp_info_user->layer_num[1]);
-		} else {
-			if (copy_to_user(disp_info_user->input_config[1], layering_info.input_config[1],
-				sizeof(struct layer_config) * layering_info.layer_num[1])) {
-				DISPERR("[FB]: copy_to_user failed! line:%d\n", __LINE__);
-				ret = -EFAULT;
-			}
-			kfree(layering_info.input_config[1]);
-		}
-	}
-
 	return ret;
 }
 
@@ -1634,7 +1637,7 @@ void register_layering_rule_ops(struct layering_rule_ops *ops, struct layering_r
 	mutex_init(&layering_info_lock);
 }
 
-int layering_rule_start(struct disp_layer_info *disp_info_user, int debug_mode)
+int layering_rule_start(struct disp_layer_info *disp_info_user, enum layering_buffer_layout layout)
 {
 	int ret;
 
@@ -1649,7 +1652,7 @@ int layering_rule_start(struct disp_layer_info *disp_info_user, int debug_mode)
 	}
 
 	mutex_lock(&layering_info_lock);
-	if (set_disp_info(disp_info_user, debug_mode)) {
+	if (set_disp_info(disp_info_user, layout)) {
 		mutex_unlock(&layering_info_lock);
 		return -EFAULT;
 	}
@@ -1729,7 +1732,7 @@ int layering_rule_start(struct disp_layer_info *disp_info_user, int debug_mode)
 		(layering_info.gles_head[0] << 24) | (layering_info.gles_tail[0] << 16) |
 		(layering_info.layer_num[1] << 16) | (layering_info.layer_num[0] << 16));
 
-	ret = copy_layer_info_to_user(disp_info_user, debug_mode);
+	ret = copy_layer_info_to_user(disp_info_user, layout);
 	mutex_unlock(&layering_info_lock);
 	return ret;
 }
@@ -1863,7 +1866,7 @@ static int load_hrt_test_data(struct disp_layer_info *disp_info)
 			}
 		} else if (strncmp(line_buf, "[test_start]", 12) == 0) {
 			tok = parse_hrt_data_value(line_buf, &test_case);
-			layering_rule_start(disp_info, 1);
+			layering_rule_start(disp_info, LAYERING_KERNEL);
 			is_test_pass = true;
 		} else if (strncmp(line_buf, "[test_end]", 10) == 0) {
 			kfree(disp_info->input_config[0]);

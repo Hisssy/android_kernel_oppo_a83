@@ -1333,10 +1333,12 @@ int _ioctl_set_vsync(unsigned long arg)
 	return ret;
 }
 
-static long _ioctl_query_valid_layer(unsigned long arg)
+static long _ioctl_query_valid_layer(struct file *file, unsigned long arg)
 {
 	struct disp_layer_info disp_info_user;
 	void __user *argp = (void __user *)arg;
+	bool legacy = READ_ONCE(file->private_data) == &a83_hwc_abi;
+	int ret;
 
 	if (copy_from_user(&disp_info_user, argp, sizeof(disp_info_user))) {
 		DISPERR("[FB]: copy_to_user failed! line:%d\n", __LINE__);
@@ -1350,7 +1352,17 @@ static long _ioctl_query_valid_layer(unsigned long arg)
 		return -EINVAL;
 	}
 
-	layering_rule_start(&disp_info_user, 0);
+	if (legacy) {
+		int reserved = disp_info_user.res_idx;
+
+		disp_info_user.res_idx = 0;
+		ret = layering_rule_start(&disp_info_user, LAYERING_USER_A83);
+		if (ret)
+			return ret;
+		disp_info_user.res_idx = reserved;
+	} else {
+		layering_rule_start(&disp_info_user, LAYERING_USER_NATIVE);
+	}
 
 	if (copy_to_user(argp, &disp_info_user, sizeof(disp_info_user))) {
 		DISPERR("[FB]: copy_to_user failed! line:%d\n", __LINE__);
@@ -1594,7 +1606,7 @@ long mtk_disp_mgr_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		}
 	case DISP_IOCTL_QUERY_VALID_LAYER:
 		{
-			return _ioctl_query_valid_layer(arg);
+			return _ioctl_query_valid_layer(file, arg);
 		}
 	case DISP_IOCTL_SET_SCENARIO:
 	{

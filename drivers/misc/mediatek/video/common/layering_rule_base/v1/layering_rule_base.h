@@ -158,7 +158,13 @@ struct layering_rule_ops {
 #define HRT_GET_PATH_PIPE_TYPE(hrt_path) ((hrt_path >> PATH_FMT_PIPE_SHIFT) & 0x3)
 #define HRT_GET_PATH_ID(hrt_path) (hrt_path & 0x1F)
 
-int layering_rule_start(struct disp_layer_info *disp_info, int debug_mode);
+enum layering_buffer_layout {
+	LAYERING_USER_NATIVE,
+	LAYERING_KERNEL,
+	LAYERING_USER_A83,
+};
+
+int layering_rule_start(struct disp_layer_info *disp_info, enum layering_buffer_layout layout);
 extern int hdmi_get_dev_info(int is_sf, void *info);
 int gen_hrt_pattern(void);
 int set_hrt_state(enum HRT_SYS_STATE sys_state, int en);
