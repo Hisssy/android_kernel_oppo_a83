@@ -33,9 +33,142 @@
 			output-low;
 		};
 	};
+
+	a83_panel_default: panel-default {};
+
+	a83_panel_te_gpio: panel-te-gpio {
+		pins {
+			pins = <PINMUX_GPIO44__FUNC_GPIO44>;
+		};
+	};
+
+	a83_panel_te_dsi: panel-te-dsi {
+		pins {
+			pins = <PINMUX_GPIO44__FUNC_DSI_TE>;
+		};
+	};
+
+	a83_panel_reset_low: panel-reset-low {
+		pins {
+			pins = <PINMUX_GPIO45__FUNC_GPIO45>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+
+	a83_panel_reset_high: panel-reset-high {
+		pins {
+			pins = <PINMUX_GPIO45__FUNC_GPIO45>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+
+	a83_panel_bias_pos_off: panel-bias-pos-off {
+		pins {
+			pins = <PINMUX_GPIO12__FUNC_GPIO12>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+
+	a83_panel_bias_pos_on: panel-bias-pos-on {
+		pins {
+			pins = <PINMUX_GPIO12__FUNC_GPIO12>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+
+	a83_panel_bias_neg_off: panel-bias-neg-off {
+		pins {
+			pins = <PINMUX_GPIO2__FUNC_GPIO2>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+
+	a83_panel_bias_neg_on: panel-bias-neg-on {
+		pins {
+			pins = <PINMUX_GPIO2__FUNC_GPIO2>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+
+	a83_panel_backlight_off: panel-backlight-off {
+		pins {
+			pins = <PINMUX_GPIO108__FUNC_GPIO108>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+
+	a83_panel_backlight_on: panel-backlight-on {
+		pins {
+			pins = <PINMUX_GPIO108__FUNC_GPIO108>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+
+	a83_panel_ldo_off: panel-ldo-off {
+		pins {
+			pins = <PINMUX_GPIO19__FUNC_GPIO19>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+
+	a83_panel_ldo_on: panel-ldo-on {
+		pins {
+			pins = <PINMUX_GPIO19__FUNC_GPIO19>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
 };
 
 &{/usb0@11200000} {
 	pinctrl-names = "default";
 	pinctrl-0 = <&a83_usb_switch>;
+};
+
+&i2c0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <400000>;
+	mediatek,use-open-drain;
+
+	backlight@36 {
+		compatible = "mediatek,i2c_bl_lm3697";
+		reg = <0x36>;
+	};
+
+	bias@3e {
+		compatible = "mediatek,i2c_lcd_bias";
+		reg = <0x3e>;
+	};
+};
+
+&mtkfb {
+	pinctrl-names = "default", "mode_te_gpio", "mode_te_te",
+			"lcm_rst_out0_gpio", "lcm_rst_out1_gpio",
+			"lcd_bias_enp0_gpio", "lcd_bias_enp1_gpio",
+			"lcd_bias_enn0_gpio", "lcd_bias_enn1_gpio",
+			"lcd_bl_en0_gpio", "lcd_bl_en1_gpio",
+			"lcd_ldo_en0_gpio", "lcd_ldo_en1_gpio";
+	pinctrl-0 = <&a83_panel_default>;
+	pinctrl-1 = <&a83_panel_te_gpio>;
+	pinctrl-2 = <&a83_panel_te_dsi>;
+	pinctrl-3 = <&a83_panel_reset_low>;
+	pinctrl-4 = <&a83_panel_reset_high>;
+	pinctrl-5 = <&a83_panel_bias_pos_off>;
+	pinctrl-6 = <&a83_panel_bias_pos_on>;
+	pinctrl-7 = <&a83_panel_bias_neg_off>;
+	pinctrl-8 = <&a83_panel_bias_neg_on>;
+	pinctrl-9 = <&a83_panel_backlight_off>;
+	pinctrl-10 = <&a83_panel_backlight_on>;
+	pinctrl-11 = <&a83_panel_ldo_off>;
+	pinctrl-12 = <&a83_panel_ldo_on>;
 };
