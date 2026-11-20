@@ -390,16 +390,36 @@ DRIVER_ATTR(mpu_config, 0644, mpu_show, mpu_store);
 
 #if ENABLE_AP_REGION
 static bool trace_boot_regions;
+static u32 pre_smp_r22_start;
+static u32 pre_smp_r22_end;
 core_param(emi_mpu_trace_boot, trace_boot_regions, bool, 0400);
+
+static void log_boot_region(const char *phase, unsigned int region,
+			    u32 start, u32 end)
+{
+	pr_notice("[MPU] boot trace %s R%u raw start=%#x end=%#x\n",
+		  phase, region, start, end);
+}
 
 static void trace_boot_region(const char *phase, unsigned int region)
 {
 	u32 start = emi_mpu_smc_read(EMI_MPU_SA(region));
 	u32 end = emi_mpu_smc_read(EMI_MPU_EA(region));
 
-	pr_notice("[MPU] boot trace %s R%u raw start=%#x end=%#x\n",
-		  phase, region, start, end);
+	log_boot_region(phase, region, start, end);
 }
+
+static int __init emi_mpu_trace_pre_smp(void)
+{
+	if (trace_boot_regions) {
+		pre_smp_r22_start = emi_mpu_smc_read(EMI_MPU_SA(22));
+		pre_smp_r22_end = emi_mpu_smc_read(EMI_MPU_EA(22));
+		log_boot_region("before SMP", 22, pre_smp_r22_start,
+				pre_smp_r22_end);
+	}
+	return 0;
+}
+early_initcall(emi_mpu_trace_pre_smp);
 
 static void protect_ap_region(void)
 {
@@ -423,8 +443,12 @@ void emi_mpu_trace_boot_state(const char *phase, bool save)
 
 	trace_boot_region(phase, 22);
 	trace_boot_region(phase, AP_REGION_ID);
-	if (save)
+	if (save) {
+		/* The pstore dump may only include the last few KiB. */
+		log_boot_region("before SMP (saved)", 22, pre_smp_r22_start,
+				pre_smp_r22_end);
 		kmsg_dump(KMSG_DUMP_OOPS);
+	}
 #endif
 }
 
