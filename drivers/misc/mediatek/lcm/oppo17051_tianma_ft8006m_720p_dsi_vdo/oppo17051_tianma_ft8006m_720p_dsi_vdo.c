@@ -213,6 +213,7 @@ static void panel_init(void)
 
 static void panel_suspend(void)
 {
+	pr_info("FT8006M: suspending panel\n");
 	disp_dts_gpio_select_state_name("lcd_bl_en0_gpio");
 	if (!power_failed)
 		panel_send(suspend_commands, ARRAY_SIZE(suspend_commands));
@@ -228,8 +229,11 @@ static void panel_set_backlight(unsigned int level)
 	    disp_dts_gpio_select_state_name("lcd_bl_en1_gpio"))
 		return;
 	if (panel_write(BACKLIGHT_COMPATIBLE, level ? regs : regs + 1,
-			level ? ARRAY_SIZE(regs) : 2))
+			level ? ARRAY_SIZE(regs) : 2)) {
 		pr_err("FT8006M: LM3697 brightness update failed\n");
+		return;
+	}
+	pr_info_ratelimited("FT8006M: LM3697 backlight request=%u value=%u\n", level, value);
 }
 
 static void panel_set_backlight_cmdq(void *handle, unsigned int level)
