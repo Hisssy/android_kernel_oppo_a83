@@ -136,6 +136,7 @@ struct tpd_driver_t {
 	int (*tpd_local_init)(void);
 	void (*suspend)(struct device *h);
 	void (*resume)(struct device *h);
+	bool (*uses_panel_power)(void);
 	int tpd_have_button;
 	struct tpd_attrs attrs;
 };

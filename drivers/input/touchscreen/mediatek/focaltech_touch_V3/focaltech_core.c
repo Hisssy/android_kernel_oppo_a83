@@ -1339,11 +1339,17 @@ static void tpd_resume(struct device *h)
 /*****************************************************************************
 *  TPD Device Driver
 *****************************************************************************/
+static bool fts_uses_panel_power(void)
+{
+    return fts_data && fts_data->ft8006;
+}
+
 static struct tpd_driver_t tpd_device_driver = {
     .tpd_device_name = FTS_DRIVER_NAME,
     .tpd_local_init = tpd_local_init,
     .suspend = tpd_suspend,
     .resume = tpd_resume,
+    .uses_panel_power = fts_uses_panel_power,
 };
 
 /*****************************************************************************

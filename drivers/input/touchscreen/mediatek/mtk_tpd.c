@@ -398,55 +398,59 @@ static void touch_resume_workqueue_callback(struct work_struct *work)
 }
 static int tpd_fb_notifier_callback(struct notifier_block *self, unsigned long event, void *data)
 {
-	struct fb_event *evdata = NULL;
+	struct fb_event *evdata = data;
+	unsigned long suspend_event = FB_EVENT_BLANK;
+	unsigned long resume_event = FB_EVENT_BLANK;
+	bool panel_power;
 	int blank;
 	int err = 0;
 
 	TPD_DEBUG("tpd_fb_notifier_callback\n");
 
-	evdata = data;
-	/* If we aren't interested in this event, skip it immediately ... */
+	if (!g_tpd_drv || !evdata || !evdata->data)
+		return 0;
+
+	panel_power = g_tpd_drv->uses_panel_power &&
+		      g_tpd_drv->uses_panel_power();
 #ifdef CONFIG_TP_BEFORE_LCM_RESUME
-	if ((event != FB_EVENT_BLANK) && (event != FB_EARLY_EVENT_BLANK)) //prize-chj-20190510 tp resume->display resuem
-#else
-	if (event != FB_EVENT_BLANK) 
+	resume_event = FB_EARLY_EVENT_BLANK;
 #endif
+	if (panel_power) {
+		suspend_event = FB_EARLY_EVENT_BLANK;
+		resume_event = FB_EVENT_BLANK;
+	}
+
+	if (event != suspend_event && event != resume_event &&
+	    !(panel_power && event == FB_R_EARLY_EVENT_BLANK))
 		return 0;
 
 	blank = *(int *)evdata->data;
+	if (event == FB_R_EARLY_EVENT_BLANK) {
+		if (blank != FB_BLANK_POWERDOWN)
+			return 0;
+		blank = FB_BLANK_UNBLANK;
+		event = resume_event;
+	}
+
 	TPD_DMESG("fb_notify(blank=%d)\n", blank);
 	switch (blank) {
 	case FB_BLANK_UNBLANK:
-		TPD_DMESG("LCD ON Notify\n");
-#ifdef CONFIG_TP_BEFORE_LCM_RESUME
-        if (event == FB_EARLY_EVENT_BLANK){  //prize-chj-20190510 tp resume->display resuem 
-#endif
-		if (g_tpd_drv && tpd_suspend_flag) {
+		if (event == resume_event && tpd_suspend_flag) {
+			TPD_DMESG("LCD ON Notify\n");
 			err = queue_work(touch_resume_workqueue, &touch_resume_work);
-			if (!err) {
+			if (!err)
 				TPD_DMESG("start touch_resume_workqueue failed\n");
-				return err;
-			}
-			}
-#ifdef CONFIG_TP_BEFORE_LCM_RESUME
 		}
-#endif
 		break;
 	case FB_BLANK_POWERDOWN:
-		TPD_DMESG("LCD OFF Notify\n");
-#ifdef CONFIG_TP_BEFORE_LCM_RESUME
-        if (event == FB_EVENT_BLANK){ //prize-chj-20190510 display suspend->tp suspend
-#endif
-		if (g_tpd_drv && !tpd_suspend_flag) {
-			err = cancel_work_sync(&touch_resume_work);
-			if (!err)
-				TPD_DMESG("cancel touch_resume_workqueue err = %d\n", err);
+		if (event != suspend_event)
+			break;
+		cancel_work_sync(&touch_resume_work);
+		if (!tpd_suspend_flag) {
+			TPD_DMESG("LCD OFF Notify\n");
 			g_tpd_drv->suspend(NULL);
+			tpd_suspend_flag = 1;
 		}
-		tpd_suspend_flag = 1;
-#ifdef CONFIG_TP_BEFORE_LCM_RESUME
-        }
-#endif
 		break;
 	default:
 		break;
@@ -472,6 +476,7 @@ int tpd_driver_add(struct tpd_driver_t *tpd_drv)
 		tpd_driver_list[0].tpd_local_init = tpd_drv->tpd_local_init;
 		tpd_driver_list[0].suspend = tpd_drv->suspend;
 		tpd_driver_list[0].resume = tpd_drv->resume;
+		tpd_driver_list[0].uses_panel_power = tpd_drv->uses_panel_power;
 		tpd_driver_list[0].tpd_have_button = tpd_drv->tpd_have_button;
 		return 0;
 	}
@@ -482,6 +487,7 @@ int tpd_driver_add(struct tpd_driver_t *tpd_drv)
 			tpd_driver_list[i].tpd_local_init = tpd_drv->tpd_local_init;
 			tpd_driver_list[i].suspend = tpd_drv->suspend;
 			tpd_driver_list[i].resume = tpd_drv->resume;
+			tpd_driver_list[i].uses_panel_power = tpd_drv->uses_panel_power;
 			tpd_driver_list[i].tpd_have_button = tpd_drv->tpd_have_button;
 			tpd_driver_list[i].attrs = tpd_drv->attrs;
 #if 0
