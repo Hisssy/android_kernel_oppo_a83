@@ -294,15 +294,15 @@ static int sdcardfs_show_options(struct vfsmount *mnt, struct seq_file *m,
 	struct sdcardfs_vfsmount_options *vfsopts = mnt->data;
 
 	if (opts->fs_low_uid != 0)
-		seq_printf(m, ",fsuid=%u", opts->fs_low_uid);
+		seq_printf(m, opts->a40_options ? ",low_uid=%u" : ",fsuid=%u", opts->fs_low_uid);
 	if (opts->fs_low_gid != 0)
-		seq_printf(m, ",fsgid=%u", opts->fs_low_gid);
+		seq_printf(m, opts->a40_options ? ",low_gid=%u" : ",fsgid=%u", opts->fs_low_gid);
 	if (vfsopts->gid != 0)
 		seq_printf(m, ",gid=%u", vfsopts->gid);
 	if (opts->multiuser)
-		seq_puts(m, ",multiuser");
+		seq_puts(m, opts->a40_options ? ",multi_user" : ",multiuser");
 	if (vfsopts->mask)
-		seq_printf(m, ",mask=%u", vfsopts->mask);
+		seq_printf(m, opts->a40_options ? ",mask=%04o" : ",mask=%u", vfsopts->mask);
 	if (opts->fs_user_id)
 		seq_printf(m, ",userid=%u", opts->fs_user_id);
 	if (opts->gid_derivation)

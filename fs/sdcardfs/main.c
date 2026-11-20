@@ -35,6 +35,7 @@ enum {
 	Opt_gid_derivation,
 	Opt_default_normal,
 	Opt_a40_label,
+	Opt_a40_multiuser,
 	Opt_a40_type_default,
 	Opt_a40_type_read,
 	Opt_a40_type_write,
@@ -50,7 +51,7 @@ static const match_table_t sdcardfs_tokens = {
 	{Opt_mask, "mask=%u"},
 	{Opt_userid, "userid=%d"},
 	{Opt_multiuser, "multiuser"},
-	{Opt_multiuser, "multi_user"},
+	{Opt_a40_multiuser, "multi_user"},
 	{Opt_gid_derivation, "derive_gid"},
 	{Opt_default_normal, "default_normal"},
 	{Opt_reserved_mb, "reserved_mb=%u"},
@@ -68,6 +69,7 @@ static int parse_options(struct super_block *sb, char *options, int silent,
 {
 	char *p;
 	substring_t args[MAX_OPT_ARGS];
+	substring_t mask_arg = { .from = NULL };
 	int option;
 
 	/* by default, we use AID_MEDIA_RW as uid, gid */
@@ -121,10 +123,11 @@ static int parse_options(struct super_block *sb, char *options, int silent,
 			opts->fs_user_id = option;
 			break;
 		case Opt_mask:
-			if (match_int(&args[0], &option))
-				return 0;
-			vfsopts->mask = option;
+			mask_arg = args[0];
 			break;
+		case Opt_a40_multiuser:
+			opts->a40_options = true;
+			/* fall through */
 		case Opt_multiuser:
 			opts->multiuser = true;
 			break;
@@ -144,8 +147,10 @@ static int parse_options(struct super_block *sb, char *options, int silent,
 		case Opt_a40_type_default:
 		case Opt_a40_type_read:
 		case Opt_a40_type_write:
+			opts->a40_options = true;
 			break;
 		case Opt_a40_lower_fs:
+			opts->a40_options = true;
 			if (match_strlcpy(opts->a40_lower_fs, &args[0], sizeof(opts->a40_lower_fs)) >=
 			    sizeof(opts->a40_lower_fs))
 				return -EINVAL;
@@ -156,6 +161,14 @@ static int parse_options(struct super_block *sb, char *options, int silent,
 				pr_err("Unrecognized mount option \"%s\" or missing value", p);
 			return -EINVAL;
 		}
+	}
+
+	if (mask_arg.from) {
+		/* A.40 sdcard writes bare octal masks, for example mask=27. */
+		if (opts->a40_options ? match_octal(&mask_arg, &option) :
+		    match_int(&mask_arg, &option))
+			return -EINVAL;
+		vfsopts->mask = option;
 	}
 
 	if (*debug) {
@@ -199,12 +212,14 @@ int parse_options_remount(struct super_block *sb, char *options, int silent,
 
 			break;
 		case Opt_mask:
-			if (match_int(&args[0], &option))
-				return 0;
+			if (SDCARDFS_SB(sb)->options.a40_options ? match_octal(&args[0], &option) :
+			    match_int(&args[0], &option))
+				return -EINVAL;
 			vfsopts->mask = option;
 			break;
 		case Opt_default_normal:
 		case Opt_multiuser:
+		case Opt_a40_multiuser:
 		case Opt_userid:
 		case Opt_fsuid:
 		case Opt_fsgid:
