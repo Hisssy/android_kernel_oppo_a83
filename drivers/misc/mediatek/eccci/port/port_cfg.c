@@ -11,6 +11,8 @@
 * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
 */
 
+#include <linux/of.h>
+
 #include "ccci_config.h"
 #include "ccci_hif.h"
 #include "port_cfg.h"
@@ -290,12 +292,43 @@ static struct port_t md3_ccci_ports[] = {
 
 #endif
 
+#if (MD_GENERATION >= 6293)
+static void a83_md1_port_queues(void)
+{
+	struct port_t *port;
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(md1_ccci_ports); i++) {
+		port = &md1_ccci_ports[i];
+		switch (port->tx_ch) {
+		case CCCI_UART2_TX:
+		case CCCI_FS_TX:
+		case CCCI_C2K_PPP_TX:
+			/* A.40 routes AT, file service and PPP through queue 1. */
+			port->txq_index = 1;
+			port->rxq_index = 1;
+			break;
+		case CCCI_MDL_MONITOR_UL:
+			port->txq_exp_index = 3;
+			port->rxq_exp_index = 3;
+			break;
+		default:
+			break;
+		}
+	}
+}
+#endif
+
 int port_get_cfg(int md_id, struct port_t **ports)
 {
 	int port_number = 0;
 
 	switch (md_id) {
 	case MD_SYS1:
+#if (MD_GENERATION >= 6293)
+		if (of_machine_is_compatible("oppo,a83"))
+			a83_md1_port_queues();
+#endif
 		*ports = md1_ccci_ports;
 		port_number = ARRAY_SIZE(md1_ccci_ports);
 		break;
