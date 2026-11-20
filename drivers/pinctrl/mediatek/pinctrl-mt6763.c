@@ -290,6 +290,8 @@ static int mtk_pinctrl_probe(struct platform_device *pdev)
 
 static const struct of_device_id mtk_pctrl_match[] = {
 	{
+		.compatible = "mediatek,mt6763-pinctrl",
+	}, {
 		.compatible = "mediatek,pinctrl",
 	}, {
 	}
