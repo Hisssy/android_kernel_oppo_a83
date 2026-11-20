@@ -161,6 +161,9 @@ static int __init emi_ctrl_init(void)
 	int i;
 	struct device_node *node;
 
+#if ENABLE_MPU
+	emi_mpu_trace_boot_state("before EMI driver", true);
+#endif
 	/* register EMI ctrl interface */
 	ret = platform_driver_register(&emi_ctrl);
 	if (ret)

@@ -24,6 +24,7 @@ struct emi_info_t {
 extern void bwl_init(struct platform_driver *emi_ctrl);
 extern void mpu_init(
 	struct platform_driver *emi_ctrl, struct platform_device *pdev);
+void emi_mpu_trace_boot_state(const char *phase, bool save);
 extern void elm_init(
 	struct platform_driver *emi_ctrl, struct platform_device *pdev);
 

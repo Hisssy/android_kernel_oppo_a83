@@ -415,6 +415,19 @@ static void protect_ap_region(void)
 }
 #endif
 
+void emi_mpu_trace_boot_state(const char *phase, bool save)
+{
+#if ENABLE_AP_REGION
+	if (!trace_boot_regions)
+		return;
+
+	trace_boot_region(phase, 22);
+	trace_boot_region(phase, AP_REGION_ID);
+	if (save)
+		kmsg_dump(KMSG_DUMP_OOPS);
+#endif
+}
+
 #ifdef ENABLE_MPU_SLVERR
 static void enable_slverr(void)
 {
@@ -467,17 +480,9 @@ void mpu_init(struct platform_driver *emi_ctrl, struct platform_device *pdev)
 	}
 
 #if ENABLE_AP_REGION
-	if (trace_boot_regions) {
-		trace_boot_region("before AP init", 22);
-		trace_boot_region("before AP init", AP_REGION_ID);
-	}
+	emi_mpu_trace_boot_state("before AP init", false);
 	protect_ap_region();
-	if (trace_boot_regions) {
-		trace_boot_region("after AP init", 22);
-		trace_boot_region("after AP init", AP_REGION_ID);
-		/* Save this snapshot separately from the rolling console. */
-		kmsg_dump(KMSG_DUMP_OOPS);
-	}
+	emi_mpu_trace_boot_state("after AP init", true);
 #endif
 
 #ifdef ENABLE_MPU_SLVERR
