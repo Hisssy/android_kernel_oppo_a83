@@ -739,6 +739,9 @@ static void get_ext_dai_codec_name(void)
 static int mt_soc_snd_init(struct platform_device *pdev)
 {
 	struct snd_soc_card *card = &mt_snd_soc_card_mt;
+	struct device_node *deep_buffer;
+	bool has_deep_buffer;
+	unsigned int i;
 	int ret;
 	int daiLinkNum = 0;
 
@@ -752,9 +755,17 @@ static int mt_soc_snd_init(struct platform_device *pdev)
 	get_ext_dai_codec_name();
 	pr_debug("mt_soc_snd_init dai_link = %p\n", mt_snd_soc_card_mt.dai_link);
 
-	/* DEAL WITH DAI LINK */
-	memcpy(mt_soc_dai_component, mt_soc_dai_common, sizeof(mt_soc_dai_common));
-	daiLinkNum += ARRAY_SIZE(mt_soc_dai_common);
+	/* Older device trees omit the optional deep-buffer PCM. */
+	deep_buffer = of_find_compatible_node(NULL, NULL, "mediatek,mt_soc_pcm_deep_buffer_dl");
+	has_deep_buffer = of_device_is_available(deep_buffer);
+	of_node_put(deep_buffer);
+	for (i = 0; i < ARRAY_SIZE(mt_soc_dai_common); i++) {
+		const struct snd_soc_dai_link *link = &mt_soc_dai_common[i];
+
+		if (!has_deep_buffer && !strcmp(link->platform_name, MT_SOC_DEEP_BUFFER_DL_PCM))
+			continue;
+		mt_soc_dai_component[daiLinkNum++] = *link;
+	}
 	memcpy(mt_soc_dai_component + daiLinkNum,
 	mt_soc_exthp_dai, sizeof(mt_soc_exthp_dai));
 	daiLinkNum += ARRAY_SIZE(mt_soc_exthp_dai);
