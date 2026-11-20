@@ -1094,7 +1094,43 @@ int _ioctl_get_is_driver_suspend(unsigned long arg)
 	return ret;
 }
 
-int _ioctl_get_display_caps(unsigned long arg)
+static void disp_get_display_caps(struct disp_caps_info *caps)
+{
+	memset(caps, 0, sizeof(*caps));
+#ifdef DISP_HW_MODE_CAP
+	caps->output_mode = DISP_HW_MODE_CAP;
+#else
+	caps->output_mode = DISP_OUTPUT_CAP_DIRECT_LINK;
+#endif
+
+#ifdef DISP_HW_PASS_MODE
+	caps->output_pass = DISP_HW_PASS_MODE;
+#else
+	caps->output_pass = DISP_OUTPUT_CAP_SINGLE_PASS;
+#endif
+
+#ifdef DISP_HW_MAX_LAYER
+	caps->max_layer_num = DISP_HW_MAX_LAYER;
+#else
+	caps->max_layer_num = 4;
+#endif
+	caps->is_support_frame_cfg_ioctl = 1;
+
+#ifdef CONFIG_MTK_LCM_PHYSICAL_ROTATION_HW
+	caps->is_output_rotated = 1;
+	caps->lcm_degree = 180;
+#endif
+
+	if (disp_partial_is_support())
+		caps->disp_feature |= DISP_FEATURE_PARTIAL;
+
+	if (disp_helper_get_option(DISP_OPT_HRT))
+		caps->disp_feature |= DISP_FEATURE_HRT;
+
+	caps->disp_feature |= DISP_FEATURE_FENCE_WAIT;
+}
+
+static int _ioctl_get_display_caps(unsigned long arg)
 {
 	int ret = 0;
 	struct disp_caps_info caps_info;
@@ -1104,38 +1140,7 @@ int _ioctl_get_display_caps(unsigned long arg)
 		DISPERR("[FB]: copy_from_user failed! line:%d\n", __LINE__);
 		ret = -EFAULT;
 	}
-	memset(&caps_info, 0, sizeof(caps_info));
-#ifdef DISP_HW_MODE_CAP
-	caps_info.output_mode = DISP_HW_MODE_CAP;
-#else
-	caps_info.output_mode = DISP_OUTPUT_CAP_DIRECT_LINK;
-#endif
-
-#ifdef DISP_HW_PASS_MODE
-	caps_info.output_pass = DISP_HW_PASS_MODE;
-#else
-	caps_info.output_pass = DISP_OUTPUT_CAP_SINGLE_PASS;
-#endif
-
-#ifdef DISP_HW_MAX_LAYER
-	caps_info.max_layer_num = DISP_HW_MAX_LAYER;
-#else
-	caps_info.max_layer_num = 4;
-#endif
-	caps_info.is_support_frame_cfg_ioctl = 1;
-
-#ifdef CONFIG_MTK_LCM_PHYSICAL_ROTATION_HW
-	caps_info.is_output_rotated = 1;
-	caps_info.lcm_degree = 180;
-#endif
-
-	if (disp_partial_is_support())
-		caps_info.disp_feature |= DISP_FEATURE_PARTIAL;
-
-	if (disp_helper_get_option(DISP_OPT_HRT))
-		caps_info.disp_feature |= DISP_FEATURE_HRT;
-
-	caps_info.disp_feature |= DISP_FEATURE_FENCE_WAIT;
+	disp_get_display_caps(&caps_info);
 
 	if (copy_to_user(argp, &caps_info, sizeof(caps_info))) {
 		DISPERR("[FB]: copy_to_user failed! line:%d\n", __LINE__);
@@ -1143,6 +1148,42 @@ int _ioctl_get_display_caps(unsigned long arg)
 	}
 
 	return ret;
+}
+
+/* A.40 HWC uses four width/height pairs after the common fields. */
+struct a83_disp_caps_info {
+	u32 output_mode;
+	u32 output_pass;
+	u32 max_layer_num;
+	u32 disp_feature;
+	s32 is_support_frame_cfg_ioctl;
+	s32 is_output_rotated;
+	s32 lcm_degree;
+	u32 rsz_in_res_list[4][2];
+};
+
+#define DISP_IOCTL_GET_A83_DISPLAY_CAPS DISP_IOW(219, struct a83_disp_caps_info)
+
+static int _ioctl_get_a83_display_caps(unsigned long arg)
+{
+	struct a83_disp_caps_info legacy = { 0 };
+	struct disp_caps_info caps;
+	int i;
+
+	BUILD_BUG_ON(sizeof(legacy) != 60);
+	disp_get_display_caps(&caps);
+	legacy.output_mode = caps.output_mode;
+	legacy.output_pass = caps.output_pass;
+	legacy.max_layer_num = caps.max_layer_num;
+	legacy.disp_feature = caps.disp_feature;
+	legacy.is_support_frame_cfg_ioctl = caps.is_support_frame_cfg_ioctl;
+	legacy.is_output_rotated = caps.is_output_rotated;
+	legacy.lcm_degree = caps.lcm_degree;
+	for (i = 0; i < ARRAY_SIZE(legacy.rsz_in_res_list); i++) {
+		legacy.rsz_in_res_list[i][0] = caps.rsz_in_res_list[i][0];
+		legacy.rsz_in_res_list[i][1] = caps.rsz_in_res_list[i][1];
+	}
+	return copy_to_user((void __user *)arg, &legacy, sizeof(legacy)) ? -EFAULT : 0;
 }
 
 int _ioctl_wait_vsync(unsigned long arg)
@@ -1430,6 +1471,8 @@ long mtk_disp_mgr_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		{
 			return _ioctl_get_display_caps(arg);
 		}
+	case DISP_IOCTL_GET_A83_DISPLAY_CAPS:
+		return _ioctl_get_a83_display_caps(arg);
 	case DISP_IOCTL_GET_VSYNC_FPS:
 		{
 			return _ioctl_get_vsync(arg);
@@ -1613,6 +1656,8 @@ static long mtk_disp_mgr_compat_ioctl(struct file *file, unsigned int cmd,  unsi
 		{
 			return _compat_ioctl_get_display_caps(file, arg);
 		}
+	case DISP_IOCTL_GET_A83_DISPLAY_CAPS:
+		return _ioctl_get_a83_display_caps((unsigned long)compat_ptr(arg));
 	case COMPAT_DISP_IOCTL_GET_VSYNC_FPS:
 		{
 			return _compat_ioctl_get_vsync(file, arg);
