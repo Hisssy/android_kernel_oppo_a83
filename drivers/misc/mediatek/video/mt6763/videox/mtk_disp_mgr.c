@@ -1078,6 +1078,31 @@ int _ioctl_get_info(unsigned long arg)
 	return ret;
 }
 
+/* The A.40 HWC session layout predates the density field. */
+#define A83_DISP_SESSION_INFO_SIZE 80
+#define DISP_IOCTL_GET_A83_SESSION_INFO DISP_IOW(208, u8[A83_DISP_SESSION_INFO_SIZE])
+
+static int _ioctl_get_a83_session_info(unsigned long arg)
+{
+	struct disp_session_info info;
+	u8 legacy[A83_DISP_SESSION_INFO_SIZE];
+	const size_t prefix = offsetof(struct disp_session_info, density);
+	int ret;
+
+	BUILD_BUG_ON(offsetof(struct disp_session_info, isConnected) != 56);
+	BUILD_BUG_ON(sizeof(info) != A83_DISP_SESSION_INFO_SIZE + sizeof(info.density));
+	if (copy_from_user(legacy, (void __user *)arg, sizeof(legacy)))
+		return -EFAULT;
+
+	memcpy(&info, legacy, prefix);
+	info.density = 0;
+	memcpy(&info.isConnected, legacy + prefix, sizeof(legacy) - prefix);
+	ret = disp_mgr_get_session_info(&info);
+	memcpy(legacy, &info, prefix);
+	memcpy(legacy + prefix, &info.isConnected, sizeof(legacy) - prefix);
+	return copy_to_user((void __user *)arg, legacy, sizeof(legacy)) ? -EFAULT : ret;
+}
+
 int _ioctl_get_is_driver_suspend(unsigned long arg)
 {
 	int ret = 0;
@@ -1467,6 +1492,8 @@ long mtk_disp_mgr_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		{
 			return _ioctl_get_info(arg);
 		}
+	case DISP_IOCTL_GET_A83_SESSION_INFO:
+		return _ioctl_get_a83_session_info(arg);
 	case DISP_IOCTL_GET_DISPLAY_CAPS:
 		{
 			return _ioctl_get_display_caps(arg);
@@ -1652,6 +1679,8 @@ static long mtk_disp_mgr_compat_ioctl(struct file *file, unsigned int cmd,  unsi
 		{
 			return _compat_ioctl_get_info(file, arg);
 		}
+	case DISP_IOCTL_GET_A83_SESSION_INFO:
+		return _ioctl_get_a83_session_info((unsigned long)compat_ptr(arg));
 	case COMPAT_DISP_IOCTL_GET_DISPLAY_CAPS:
 		{
 			return _compat_ioctl_get_display_caps(file, arg);
