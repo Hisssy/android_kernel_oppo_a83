@@ -137,6 +137,17 @@ static int rx_exp_buffer_size[QUEUE_NUM] = { 12 * 1024, 32 * 1024,
 static int tx_exp_buffer_size[QUEUE_NUM] = { 12 * 1024, 32 * 1024,
 	8 * 1024, 0 * 1024, 0 * 1024, 0 * 1024, 8 * 1024, 0 * 1024,
 };
+
+/* A.40 layout in queue order. Both endpoints must use the same sizes. */
+static const int a83_rx_queue_size[QUEUE_NUM] = {
+	80 * 1024, 93 * 1024, 40 * 1024, 0, 0, 0, 64 * 1024, 0,
+};
+static const int a83_tx_queue_size[QUEUE_NUM] = {
+	128 * 1024, 140 * 1024, 8 * 1024, 0, 0, 0, 64 * 1024, 0,
+};
+static const int a83_exception_queue_size[QUEUE_NUM] = {
+	12 * 1024, 40 * 1024, 40 * 1024, 0, 0, 0, 40 * 1024, 0,
+};
 #endif
 static void md_ccif_dump(unsigned char *title, unsigned char hif_id)
 {
@@ -1023,14 +1034,27 @@ int md_ccif_exp_ring_buf_init(struct md_ccif_ctrl *md_ctrl)
 	int bufsize = 0;
 	struct ccci_ringbuf *ringbuf;
 	struct ccci_smem_region *ccism;
+	const int *rx_sizes = rx_exp_buffer_size;
+	const int *tx_sizes = tx_exp_buffer_size;
+	unsigned int used = 0;
 
 	ccism = ccci_md_get_smem_by_user_id(md_ctrl->md_id, SMEM_USER_CCISM_MCU_EXP);
+	if (of_machine_is_compatible("oppo,a83")) {
+		rx_sizes = a83_exception_queue_size;
+		tx_sizes = a83_exception_queue_size;
+	}
 
 	buf = (unsigned char *)ccism->base_ap_view_vir;
 	for (i = 0; i < QUEUE_NUM; i++) {
-		bufsize = CCCI_RINGBUF_CTL_LEN + rx_exp_buffer_size[i] + tx_exp_buffer_size[i];
+		bufsize = CCCI_RINGBUF_CTL_LEN + rx_sizes[i] + tx_sizes[i];
+		used += bufsize;
+		if (used > ccism->size) {
+			CCCI_ERROR_LOG(md_ctrl->md_id, TAG,
+				"exception ring buffers exceed shared memory\n");
+			return -EINVAL;
+		}
 		ringbuf =
-		    ccci_create_ringbuf(md_ctrl->md_id, buf, bufsize, rx_exp_buffer_size[i], tx_exp_buffer_size[i]);
+		    ccci_create_ringbuf(md_ctrl->md_id, buf, bufsize, rx_sizes[i], tx_sizes[i]);
 		if (ringbuf == NULL) {
 			CCCI_ERROR_LOG(md_ctrl->md_id, TAG, "ccci_create_ringbuf %d failed\n", i);
 			return -1;
@@ -1056,6 +1080,16 @@ int md_ccif_ring_buf_init(unsigned char hif_id)
 	struct md_ccif_ctrl *md_ctrl;
 	struct ccci_ringbuf *ringbuf;
 	struct ccci_smem_region *ccism;
+	const int *rx_sizes = rx_queue_buffer_size;
+	const int *tx_sizes = tx_queue_buffer_size;
+#if (MD_GENERATION >= 6293)
+	int ret;
+
+	if (of_machine_is_compatible("oppo,a83")) {
+		rx_sizes = a83_rx_queue_size;
+		tx_sizes = a83_tx_queue_size;
+	}
+#endif
 
 	md_ctrl = (struct md_ccif_ctrl *)ccci_hif_get_by_id(hif_id);
 	ccism = ccci_md_get_smem_by_user_id(md_ctrl->md_id, SMEM_USER_CCISM_MCU);
@@ -1063,7 +1097,7 @@ int md_ccif_ring_buf_init(unsigned char hif_id)
 	/*CCIF_MD_SMEM_RESERVE; */
 	buf = (unsigned char *)ccism->base_ap_view_vir;
 	for (i = 0; i < QUEUE_NUM; i++) {
-		bufsize = CCCI_RINGBUF_CTL_LEN + rx_queue_buffer_size[i] + tx_queue_buffer_size[i];
+		bufsize = CCCI_RINGBUF_CTL_LEN + rx_sizes[i] + tx_sizes[i];
 		if (md_ctrl->total_smem_size + bufsize > ccism->size) {
 			CCCI_ERROR_LOG(md_ctrl->md_id, TAG,
 				"share memory too small,please check configure,smem_size=%d\n",
@@ -1071,7 +1105,7 @@ int md_ccif_ring_buf_init(unsigned char hif_id)
 			return -1;
 		}
 		ringbuf =
-		    ccci_create_ringbuf(md_ctrl->md_id, buf, bufsize, rx_queue_buffer_size[i], tx_queue_buffer_size[i]);
+		    ccci_create_ringbuf(md_ctrl->md_id, buf, bufsize, rx_sizes[i], tx_sizes[i]);
 		if (ringbuf == NULL) {
 			CCCI_ERROR_LOG(md_ctrl->md_id, TAG, "ccci_create_ringbuf %d failed\n", i);
 			return -1;
@@ -1096,7 +1130,9 @@ int md_ccif_ring_buf_init(unsigned char hif_id)
 	}
 
 #if (MD_GENERATION >= 6293)
-	md_ccif_exp_ring_buf_init(md_ctrl);
+	ret = md_ccif_exp_ring_buf_init(md_ctrl);
+	if (ret)
+		return ret;
 #endif
 
 	/*flow control zone is behind ring buffer zone*/

@@ -7,6 +7,7 @@
 #include "mt6763.dts"
 
 / {
+	compatible = "oppo,a83", "mediatek,mt6763";
 	model = "OPPO A83 (17101)";
 };
 
