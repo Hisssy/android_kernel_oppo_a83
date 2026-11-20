@@ -53,6 +53,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/of_platform.h>
+#include <linux/rcupdate.h>
 #include <linux/miscdevice.h>
 #include <linux/list.h>
 #include <linux/semaphore.h>
@@ -65,6 +66,9 @@
 #include <linux/version.h>
 #include <mali_kbase_hw.h>
 #include <platform/mali_kbase_platform_common.h>
+#include "platform/mtk_platform_common.h"
+#include <mali_kbase_pm_internal.h>
+#include <ged_dvfs.h>
 #if defined(CONFIG_SYNC) || defined(CONFIG_SYNC_FILE)
 #include <mali_kbase_sync.h>
 #endif /* CONFIG_SYNC || CONFIG_SYNC_FILE */
@@ -95,6 +99,31 @@ EXPORT_SYMBOL(shared_kernel_test_data);
 #endif /* MALI_UNIT_TEST */
 
 static int kbase_dev_nr;
+static DEFINE_MUTEX(mtk_gpu_device_lock);
+static struct kbase_device __rcu *mtk_gpu_device;
+
+struct kbase_device *MaliGetMaliData(void)
+{
+	return rcu_dereference(mtk_gpu_device);
+}
+
+#ifdef ENABLE_COMMON_DVFS
+extern void (*ged_dvfs_cal_gpu_utilization_fp)(unsigned int *, unsigned int *, unsigned int *);
+extern void (*ged_dvfs_gpu_freq_commit_fp)(unsigned long, GED_DVFS_COMMIT_TYPE, int *);
+
+static void mtk_gpu_dvfs_commit(unsigned long id, GED_DVFS_COMMIT_TYPE type,
+			       int *committed)
+{
+	int ret = -ENODEV;
+
+	mutex_lock(&mtk_gpu_device_lock);
+	if (rcu_access_pointer(mtk_gpu_device))
+		ret = mtk_set_mt_gpufreq_target(id);
+	mutex_unlock(&mtk_gpu_device_lock);
+	if (committed)
+		*committed = ret == 0;
+}
+#endif
 
 static DEFINE_MUTEX(kbase_dev_list_lock);
 static LIST_HEAD(kbase_dev_list);
@@ -174,7 +203,8 @@ enum {
 	inited_power_control = (1u << 19),
 	inited_buslogger = (1u << 20),
 	inited_protected = (1u << 21),
-	inited_ctx_sched = (1u << 22)
+	inited_ctx_sched = (1u << 22),
+	inited_mtk_common = (1u << 23)
 };
 
 
@@ -925,6 +955,7 @@ static int assign_irqs(struct platform_device *pdev)
 
 	if (!kbdev)
 		return -ENODEV;
+
 
 	/* 3 IRQ resources */
 	for (i = 0; i < 3; i++) {
@@ -4282,6 +4313,11 @@ static int kbase_platform_device_remove(struct platform_device *pdev)
 
 	if (!kbdev)
 		return -ENODEV;
+	mutex_lock(&mtk_gpu_device_lock);
+	if (rcu_access_pointer(mtk_gpu_device) == kbdev)
+		RCU_INIT_POINTER(mtk_gpu_device, NULL);
+	mutex_unlock(&mtk_gpu_device_lock);
+	synchronize_rcu();
 
 	kfree(kbdev->gpu_props.prop_buffer);
 
@@ -4411,6 +4447,10 @@ static int kbase_platform_device_remove(struct platform_device *pdev)
 	}
 #endif /* CONFIG_MALI_NO_MALI */
 
+	if (kbdev->inited_subsys & inited_mtk_common) {
+		mtk_common_deinit(pdev, kbdev);
+		kbdev->inited_subsys &= ~inited_mtk_common;
+	}
 	if (kbdev->inited_subsys != 0)
 		dev_err(kbdev->dev, "Missing sub system termination\n");
 
@@ -4460,6 +4500,16 @@ static int kbase_platform_device_probe(struct platform_device *pdev)
 	}
 	kbdev->inited_subsys |= inited_gpu_device;
 #endif /* CONFIG_MALI_NO_MALI */
+
+	err = mtk_common_init(pdev, kbdev);
+	if (!err) {
+		kbdev->inited_subsys |= inited_mtk_common;
+		err = mtk_platform_init(pdev, kbdev);
+	}
+	if (err) {
+		kbase_platform_device_remove(pdev);
+		return err;
+	}
 
 	err = assign_irqs(pdev);
 	if (err) {
@@ -4685,6 +4735,13 @@ static int kbase_platform_device_probe(struct platform_device *pdev)
 		return err;
 	}
 
+	mutex_lock(&mtk_gpu_device_lock);
+	rcu_assign_pointer(mtk_gpu_device, kbdev);
+#ifdef ENABLE_COMMON_DVFS
+	ged_dvfs_cal_gpu_utilization_fp = MTKCalGpuUtilization;
+	ged_dvfs_gpu_freq_commit_fp = mtk_gpu_dvfs_commit;
+#endif
+	mutex_unlock(&mtk_gpu_device_lock);
 	dev_info(kbdev->dev,
 			"Probed as %s\n", dev_name(kbdev->mdev.this_device));
 

@@ -91,6 +91,10 @@ int kbase_hwaccess_pm_init(struct kbase_device *kbdev)
 					callbacks->power_suspend_callback;
 		kbdev->pm.backend.callback_power_resume =
 					callbacks->power_resume_callback;
+		kbdev->pm.backend.callback_mtk_power_suspend =
+					callbacks->mtk_power_suspend_callback;
+		kbdev->pm.backend.callback_mtk_power_resume =
+					callbacks->mtk_power_resume_callback;
 		kbdev->pm.callback_power_runtime_init =
 					callbacks->power_runtime_init_callback;
 		kbdev->pm.callback_power_runtime_term =
@@ -106,6 +110,8 @@ int kbase_hwaccess_pm_init(struct kbase_device *kbdev)
 		kbdev->pm.backend.callback_power_off = NULL;
 		kbdev->pm.backend.callback_power_suspend = NULL;
 		kbdev->pm.backend.callback_power_resume = NULL;
+		kbdev->pm.backend.callback_mtk_power_suspend = NULL;
+		kbdev->pm.backend.callback_mtk_power_resume = NULL;
 		kbdev->pm.callback_power_runtime_init = NULL;
 		kbdev->pm.callback_power_runtime_term = NULL;
 		kbdev->pm.backend.callback_power_runtime_on = NULL;

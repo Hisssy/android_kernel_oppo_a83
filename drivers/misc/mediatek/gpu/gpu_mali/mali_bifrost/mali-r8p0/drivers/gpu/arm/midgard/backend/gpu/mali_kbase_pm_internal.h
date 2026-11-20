@@ -545,4 +545,11 @@ void kbase_pm_cache_snoop_enable(struct kbase_device *kbdev);
  */
 void kbase_pm_cache_snoop_disable(struct kbase_device *kbdev);
 
+struct kbase_device *MaliGetMaliData(void);
+void MTKCalGpuUtilization(unsigned int *loading, unsigned int *blocked,
+			 unsigned int *idle);
+u32 kbasep_get_gl_utilization(void);
+u32 kbasep_get_cl_js0_utilization(void);
+u32 kbasep_get_cl_js1_utilization(void);
+
 #endif /* _KBASE_BACKEND_PM_INTERNAL_H_ */
