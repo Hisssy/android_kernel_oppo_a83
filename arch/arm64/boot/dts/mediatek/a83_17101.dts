@@ -24,3 +24,18 @@
 &msdc1 {
 	status = "disabled";
 };
+
+&pio {
+	a83_usb_switch: usb-switch {
+		pins {
+			pins = <PINMUX_GPIO3__FUNC_GPIO3>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+};
+
+&{/usb0@11200000} {
+	pinctrl-names = "default";
+	pinctrl-0 = <&a83_usb_switch>;
+};
