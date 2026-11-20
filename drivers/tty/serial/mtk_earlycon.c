@@ -37,10 +37,7 @@
 
 
 
-static struct earlycon_device *early_device;
-
-
-unsigned int __weak __init serial_mtk_earlycon_early_in(struct uart_port *port, int offset)
+unsigned int __weak serial_mtk_earlycon_early_in(struct uart_port *port, int offset)
 {
 	switch (port->iotype) {
 	case UPIO_MEM:
@@ -54,7 +51,7 @@ unsigned int __weak __init serial_mtk_earlycon_early_in(struct uart_port *port, 
 	}
 }
 
-void __weak __init serial_mtk_earlycon_early_out(struct uart_port *port, int offset, int value)
+void __weak serial_mtk_earlycon_early_out(struct uart_port *port, int offset, int value)
 {
 	switch (port->iotype) {
 	case UPIO_MEM:
@@ -72,32 +69,35 @@ void __weak __init serial_mtk_earlycon_early_out(struct uart_port *port, int off
 #define REG_MT6797_UART_STATUS		0x14
 
 
-static void __init wait_for_xmitr(struct uart_port *port)
+static bool serial_putc(struct uart_port *port, int c)
 {
+	unsigned int attempts;
 	unsigned int status;
 
-	for (;;) {
+	/* Firmware may leave the UART clock gated. Early printk must still return. */
+	for (attempts = 0; attempts < 10000; attempts++) {
 		status = serial_mtk_earlycon_early_in(port, REG_MT6797_UART_STATUS);
-		if ((status & 0x20) == 0x20)
-			return;
+		if (status & UART_LSR_THRE) {
+			serial_mtk_earlycon_early_out(port, REG_MT6797_UART_BASE, c);
+			return true;
+		}
 		cpu_relax();
 	}
+	return false;
 }
 
-
-static void __init serial_putc(struct uart_port *port, int c)
+static void early_serial_mtk_earlycon_write(struct console *console,
+					  const char *s, unsigned int count)
 {
-	wait_for_xmitr(port);
-	serial_mtk_earlycon_early_out(port, REG_MT6797_UART_BASE, c);
-}
+	struct earlycon_device *device = console->data;
+	struct uart_port *port = &device->port;
 
-static void __init early_serial_mtk_earlycon_write(struct console *console,
-					const char *s, unsigned int count)
-{
-	struct uart_port *port = &early_device->port;
-
-	uart_console_write(port, s, count, serial_putc);
-
+	while (count--) {
+		if (*s == '\n' && !serial_putc(port, '\r'))
+			break;
+		if (!serial_putc(port, *s++))
+			break;
+	}
 }
 
 static unsigned int __init probe_baud(struct uart_port *port)
@@ -139,7 +139,6 @@ static int __init early_serial_mtk_earlycon_setup(struct earlycon_device *device
 	init_port(device);
 #endif
 
-	early_device = device;
 	device->con->write = early_serial_mtk_earlycon_write;
 	return 0;
 }
