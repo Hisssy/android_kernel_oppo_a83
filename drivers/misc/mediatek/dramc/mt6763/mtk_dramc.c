@@ -1517,7 +1517,7 @@ static int dram_probe(struct platform_device *pdev)
 
 	pr_debug("[DRAMC] module probe.\n");
 
-	for (i = 0; i < 6; i++) {
+	for (i = 0; i < ARRAY_SIZE(base_temp); i++) {
 		res = platform_get_resource(pdev, IORESOURCE_MEM, i);
 		base_temp[i] = devm_ioremap_resource(&pdev->dev, res);
 		if (IS_ERR(base_temp[i])) {
