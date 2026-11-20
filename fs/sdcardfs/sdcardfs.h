@@ -198,6 +198,7 @@ struct sdcardfs_mount_options {
 	bool gid_derivation;
 	bool default_normal;
 	unsigned int reserved_mb;
+	char a40_lower_fs[16];
 };
 
 struct sdcardfs_vfsmount_options {

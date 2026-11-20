@@ -34,6 +34,11 @@ enum {
 	Opt_reserved_mb,
 	Opt_gid_derivation,
 	Opt_default_normal,
+	Opt_a40_label,
+	Opt_a40_type_default,
+	Opt_a40_type_read,
+	Opt_a40_type_write,
+	Opt_a40_lower_fs,
 	Opt_err,
 };
 
@@ -45,9 +50,15 @@ static const match_table_t sdcardfs_tokens = {
 	{Opt_mask, "mask=%u"},
 	{Opt_userid, "userid=%d"},
 	{Opt_multiuser, "multiuser"},
+	{Opt_multiuser, "multi_user"},
 	{Opt_gid_derivation, "derive_gid"},
 	{Opt_default_normal, "default_normal"},
 	{Opt_reserved_mb, "reserved_mb=%u"},
+	{Opt_a40_label, "label=%s"},
+	{Opt_a40_type_default, "type=default"},
+	{Opt_a40_type_read, "type=read"},
+	{Opt_a40_type_write, "type=write"},
+	{Opt_a40_lower_fs, "lower_fs=%s"},
 	{Opt_err, NULL}
 };
 
@@ -128,6 +139,17 @@ static int parse_options(struct super_block *sb, char *options, int silent,
 		case Opt_default_normal:
 			opts->default_normal = true;
 			break;
+		/* A.40 labels the views and supplies their mask and gid separately. */
+		case Opt_a40_label:
+		case Opt_a40_type_default:
+		case Opt_a40_type_read:
+		case Opt_a40_type_write:
+			break;
+		case Opt_a40_lower_fs:
+			if (match_strlcpy(opts->a40_lower_fs, &args[0], sizeof(opts->a40_lower_fs)) >=
+			    sizeof(opts->a40_lower_fs))
+				return -EINVAL;
+			break;
 		/* unknown option */
 		default:
 			if (!silent)
@@ -187,6 +209,11 @@ int parse_options_remount(struct super_block *sb, char *options, int silent,
 		case Opt_fsuid:
 		case Opt_fsgid:
 		case Opt_reserved_mb:
+		case Opt_a40_label:
+		case Opt_a40_type_default:
+		case Opt_a40_type_read:
+		case Opt_a40_type_write:
+		case Opt_a40_lower_fs:
 			pr_warn("Option \"%s\" can't be changed during remount\n", p);
 			break;
 		/* unknown option */
@@ -292,6 +319,12 @@ static int sdcardfs_read_super(struct vfsmount *mnt, struct super_block *sb,
 
 	/* set the lower superblock field of upper superblock */
 	lower_sb = lower_path.dentry->d_sb;
+	if (sb_info->options.a40_lower_fs[0] &&
+	    strcmp(sb_info->options.a40_lower_fs, lower_sb->s_type->name)) {
+		pr_err("sdcardfs: lower_fs does not match %s\n", lower_sb->s_type->name);
+		err = -EINVAL;
+		goto out_freesbi;
+	}
 	atomic_inc(&lower_sb->s_active);
 	sdcardfs_set_lower_super(sb, lower_sb);
 
