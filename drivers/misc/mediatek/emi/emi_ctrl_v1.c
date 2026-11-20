@@ -168,6 +168,12 @@ static int __init emi_ctrl_init(void)
 
 	/* get EMI info from boot tags */
 	node = of_find_compatible_node(NULL, NULL, "mediatek,emi");
+	/* Older MT6763 bootloaders put the same EMI tags in /chosen. */
+	if ((!node || !of_find_property(node, "emi_info,dram_type", NULL)) &&
+	    of_find_property(of_chosen, "emi_info,dram_type", NULL)) {
+		of_node_put(node);
+		node = of_node_get(of_chosen);
+	}
 	if (node) {
 		ret = of_property_read_u32(node, "emi_info,dram_type", &(emi_info.dram_type));
 		if (ret)
@@ -183,6 +189,7 @@ static int __init emi_ctrl_init(void)
 		if (ret)
 			pr_err("[EMI] fail to get rank_size\n");
 	}
+	of_node_put(node);
 
 	pr_info("[EMI] dram_type(%d)\n", get_dram_type());
 	pr_info("[EMI] ch_num(%d)\n", get_ch_num());
