@@ -26,6 +26,10 @@
 #ifdef PLATFORM_SUPPORT_ARR
 #include <primary_display_arr.h>
 #endif
+#if defined(CONFIG_MACH_MT6763) && defined(CONFIG_MTK_FB)
+#include "disp_lcm.h"
+#include "primary_display.h"
+#endif
 
 #include "dfrc_drv.h"
 
@@ -1681,6 +1685,11 @@ static int dfrc_probe(struct platform_device *pdev)
 {
 	struct class_device *class_dev = NULL;
 	int ret = 0;
+
+#if defined(CONFIG_MACH_MT6763) && defined(CONFIG_MTK_FB)
+	if (!disp_lcm_get_params(primary_get_lcm()))
+		return -EPROBE_DEFER;
+#endif
 
 	ret = alloc_chrdev_region(&dfrc_devno, 0, 1, DFRC_DEVNAME);
 	if (ret)
