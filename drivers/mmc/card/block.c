@@ -35,6 +35,11 @@
 #include <linux/capability.h>
 #include <linux/compat.h>
 #include <linux/pm_runtime.h>
+#ifdef CONFIG_MMC_A83_DEVINFO
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
+#include <asm/unaligned.h>
+#endif
 
 #include <trace/events/mmc.h>
 
@@ -3526,6 +3531,91 @@ static const struct mmc_fixup blk_fixups[] =
 	END_FIXUP
 };
 
+#ifdef CONFIG_MMC_A83_DEVINFO
+struct a83_emmc_devinfo {
+	char version[FIELD_SIZEOF(struct mmc_cid, prod_name)];
+	char manufacturer[24];
+};
+
+static DEFINE_MUTEX(a83_emmc_devinfo_lock);
+static struct a83_emmc_devinfo a83_emmc;
+static struct a83_emmc_devinfo a83_emmc_version;
+
+static const char *a83_emmc_manufacturer(unsigned int id)
+{
+	switch (id) {
+	case 0x11:
+		return "TOSHIBA";
+	case 0x13:
+		return "MICRON";
+	case 0x15:
+		return "SAMSUNG";
+	case 0x45:
+		return "SANDISK";
+	case 0x90:
+		return "HYNIX";
+	case 0xfe:
+		return "ELPIDA";
+	default:
+		return "unknown";
+	}
+}
+
+static int a83_emmc_devinfo_show(struct seq_file *seq, void *unused)
+{
+	const struct a83_emmc_devinfo *data = seq->private;
+
+	mutex_lock(&a83_emmc_devinfo_lock);
+	seq_printf(seq, "Device version:\t\t%s\nDevice manufacture:\t\t%s\n",
+		   data->version, data->manufacturer);
+	mutex_unlock(&a83_emmc_devinfo_lock);
+	return 0;
+}
+
+static int a83_emmc_devinfo_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, a83_emmc_devinfo_show, PDE_DATA(inode));
+}
+
+static const struct file_operations a83_emmc_devinfo_fops = {
+	.owner = THIS_MODULE,
+	.open = a83_emmc_devinfo_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
+static void a83_emmc_publish_devinfo(struct mmc_card *card)
+{
+	static struct proc_dir_entry *directory, *emmc, *version;
+
+	if (!mmc_card_mmc(card) || strcmp(mmc_card_id(card), "mmc0:0001"))
+		return;
+
+	mutex_lock(&a83_emmc_devinfo_lock);
+	strlcpy(a83_emmc.version, card->cid.prod_name, sizeof(a83_emmc.version));
+	strlcpy(a83_emmc.manufacturer, a83_emmc_manufacturer(card->cid.manfid),
+		sizeof(a83_emmc.manufacturer));
+	strlcpy(a83_emmc_version.version, a83_emmc.version, sizeof(a83_emmc_version.version));
+	snprintf(a83_emmc_version.manufacturer, sizeof(a83_emmc_version.manufacturer),
+		 "0x%02x,0x%llx", card->cid.prv, get_unaligned_le64(card->ext_csd.fwrev));
+
+	if (!directory)
+		directory = proc_mkdir("devinfo", NULL);
+	if (directory && !emmc)
+		emmc = proc_create_data("emmc", 0444, directory,
+					&a83_emmc_devinfo_fops, &a83_emmc);
+	if (directory && !version)
+		version = proc_create_data("emmc_version", 0444, directory,
+					   &a83_emmc_devinfo_fops, &a83_emmc_version);
+	if (!emmc || !version)
+		dev_warn(&card->dev, "could not publish eMMC devinfo\n");
+	mutex_unlock(&a83_emmc_devinfo_lock);
+}
+#else
+static inline void a83_emmc_publish_devinfo(struct mmc_card *card) {}
+#endif
+
 static int mmc_blk_probe(struct mmc_card *card)
 {
 	struct mmc_blk_data *md, *part_md;
@@ -3561,6 +3651,7 @@ static int mmc_blk_probe(struct mmc_card *card)
 		if (mmc_add_disk(part_md))
 			goto out;
 	}
+	a83_emmc_publish_devinfo(card);
 
 	pm_runtime_set_autosuspend_delay(&card->dev, 3000);
 	pm_runtime_use_autosuspend(&card->dev);

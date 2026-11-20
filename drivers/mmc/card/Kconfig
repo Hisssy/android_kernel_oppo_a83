@@ -14,6 +14,13 @@ config MMC_BLOCK
 	  mount the filesystem. Almost everyone wishing MMC support
 	  should say Y or M here.
 
+config MMC_A83_DEVINFO
+	bool "Export OPPO A83 eMMC device information"
+	depends on MMC_BLOCK=y && PROC_FS
+	help
+	  Expose the A.40 ColorOS eMMC identification files from the boot
+	  card's CID and extended CSD.
+
 config MMC_BLOCK_MINORS
 	int "Number of minors per block device"
 	depends on MMC_BLOCK
