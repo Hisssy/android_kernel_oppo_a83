@@ -837,6 +837,10 @@ static int himax_common_local_init(void)
         I("unable to add i2c driver.\n");
         return -1;
     }
+    if (!tpd_load_status) {
+        i2c_del_driver(&tpd_i2c_driver);
+        return -ENODEV;
+    }
 
     //input_set_abs_params(tpd->input_dev, ABS_MT_TRACKING_ID, 0, (HIMAX_MAX_TOUCH-1), 0, 0);
 
@@ -862,7 +866,7 @@ static int himax_common_local_init(void)
 
 static struct tpd_driver_t tpd_device_driver =
 {
-    .tpd_device_name = HIMAX_common_NAME,
+    .tpd_device_name = "himax_hx83112",
     .tpd_local_init = himax_common_local_init,
     .suspend = himax_common_suspend,
     .resume = himax_common_resume,
