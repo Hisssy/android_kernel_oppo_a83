@@ -917,43 +917,33 @@ static void GPS_exit(void)
 
 int mtk_wcn_stpgps_drv_init(void)
 {
-	return GPS_init();
+	int ret = GPS_init();
+
+	if (ret)
+		return ret;
+#ifdef CONFIG_MTK_GPS_EMI
+	mtk_gps_emi_init();
+#endif
+#ifdef CONFIG_MTK_CONNSYS_DEDICATED_LOG_PATH
+	mtk_gps_fw_log_init();
+#endif
+	return 0;
 }
 EXPORT_SYMBOL(mtk_wcn_stpgps_drv_init);
 
 void mtk_wcn_stpgps_drv_exit(void)
 {
-	return GPS_exit();
+	GPS_exit();
+#ifdef CONFIG_MTK_GPS_EMI
+	mtk_gps_emi_exit();
+#endif
+#ifdef CONFIG_MTK_CONNSYS_DEDICATED_LOG_PATH
+	mtk_gps_fw_log_exit();
+#endif
 }
 EXPORT_SYMBOL(mtk_wcn_stpgps_drv_exit);
 
-/*****************************************************************************/
-static int __init gps_mod_init(void)
-{
-	int ret = 0;
-
-	mtk_wcn_stpgps_drv_init();
-	#ifdef CONFIG_MTK_GPS_EMI
-	mtk_gps_emi_init();
-	#endif
-	#ifdef CONFIG_MTK_CONNSYS_DEDICATED_LOG_PATH
-	mtk_gps_fw_log_init();
-	#endif
-	return ret;
-}
-
-/*****************************************************************************/
-static void __exit gps_mod_exit(void)
-{
-	mtk_wcn_stpgps_drv_exit();
-	#ifdef CONFIG_MTK_GPS_EMI
-	mtk_gps_emi_exit();
-	#endif
-	#ifdef CONFIG_MTK_CONNSYS_DEDICATED_LOG_PATH
-	mtk_gps_fw_log_exit();
-	#endif
-}
-
-module_init(gps_mod_init);
-module_exit(gps_mod_exit);
-
+#ifdef MODULE
+module_init(mtk_wcn_stpgps_drv_init);
+module_exit(mtk_wcn_stpgps_drv_exit);
+#endif
