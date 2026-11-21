@@ -2642,9 +2642,17 @@ static int Speaker_Amp_Set(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_va
 	return 0;
 }
 
-static void Ext_Speaker_Amp_Change(bool enable)
+static int Ext_Speaker_Amp_Change(bool enable)
 {
 #define SPK_WARM_UP_TIME        (25)	/* unit is ms */
+	if (of_machine_is_compatible("oppo,a83")) {
+		int ret = AudDrv_GPIO_EXTAMP_Select(enable, 3);
+
+		if (!ret)
+			msleep(enable ? 2 : 5);
+		return ret;
+	}
+
 	if (enable) {
 		pr_debug("Ext_Speaker_Amp_Change ON+\n");
 
@@ -2667,6 +2675,7 @@ static void Ext_Speaker_Amp_Change(bool enable)
 
 		pr_debug("Ext_Speaker_Amp_Change OFF-\n");
 	}
+	return 0;
 }
 
 static int Ext_Speaker_Amp_Get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
@@ -2679,16 +2688,14 @@ static int Ext_Speaker_Amp_Get(struct snd_kcontrol *kcontrol, struct snd_ctl_ele
 
 static int Ext_Speaker_Amp_Set(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
-	pr_aud("%s() gain = %ld\n ", __func__, ucontrol->value.integer.value[0]);
-	if (ucontrol->value.integer.value[0]) {
-		Ext_Speaker_Amp_Change(true);
-		mCodec_data->mAudio_Ana_DevicePower[AUDIO_ANALOG_DEVICE_OUT_EXTSPKAMP] =
-		    ucontrol->value.integer.value[0];
-	} else {
-		mCodec_data->mAudio_Ana_DevicePower[AUDIO_ANALOG_DEVICE_OUT_EXTSPKAMP] =
-		    ucontrol->value.integer.value[0];
-		Ext_Speaker_Amp_Change(false);
-	}
+	long value = ucontrol->value.integer.value[0];
+	int ret;
+
+	pr_aud("%s() gain = %ld\n", __func__, value);
+	ret = Ext_Speaker_Amp_Change(value != 0);
+	if (ret)
+		return ret;
+	mCodec_data->mAudio_Ana_DevicePower[AUDIO_ANALOG_DEVICE_OUT_EXTSPKAMP] = value;
 	return 0;
 }
 
