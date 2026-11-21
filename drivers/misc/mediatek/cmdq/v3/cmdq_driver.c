@@ -1244,6 +1244,14 @@ static int cmdq_probe(struct platform_device *pDevice)
 	/* init cmdq device related data */
 	cmdq_dev_init(pDevice);
 
+	/* The A.40 MDP packets use these GCE resource tokens directly.
+	 * Match the IDs used by the kernel to acquire and release WROT.
+	 */
+	if (of_machine_is_compatible("oppo,a83")) {
+		cmdq_core_set_event_table(CMDQ_SYNC_RESOURCE_WROT0, 480);
+		cmdq_core_set_event_table(CMDQ_SYNC_RESOURCE_WROT1, 481);
+	}
+
 	/* init cmdq context */
 	cmdqCoreInitialize();
 
