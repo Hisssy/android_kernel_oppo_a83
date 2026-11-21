@@ -1521,6 +1521,8 @@ static void nl_send_to_user(u32 pid, int seq, struct fgd_nl_msg_t *reply_msg)
 static void a40_fg_receive(struct sk_buff *skb, struct nlmsghdr *nlh)
 {
 	const struct a40_fg_msg *old = NLMSG_DATA(nlh);
+	unsigned int payload_len = min_t(unsigned int, nlmsg_len(nlh),
+					 skb->len - NLMSG_HDRLEN);
 	struct a40_fg_msg reply = {};
 	struct fgd_nl_msg_t *request, *response;
 	u32 portid = NETLINK_CB(skb).portid;
@@ -1531,8 +1533,8 @@ static void a40_fg_receive(struct sk_buff *skb, struct nlmsghdr *nlh)
 	BUILD_BUG_ON(sizeof(a40_fg_profile) != 6252);
 
 	if (!portid || !uid_eq(NETLINK_CREDS(skb)->uid, GLOBAL_ROOT_UID) ||
-	    nlmsg_len(nlh) < sizeof(*old) ||
-	    old->data_len > nlmsg_len(nlh) - sizeof(*old) ||
+	    payload_len < sizeof(*old) ||
+	    old->data_len > payload_len - sizeof(*old) ||
 	    old->data_len > FGD_NL_MSG_MAX_LEN ||
 	    old->reply_len > FGD_NL_MSG_MAX_LEN)
 		return;
@@ -1618,9 +1620,16 @@ static void nl_data_handler(struct sk_buff *skb)
 	struct fgd_nl_msg_t *fgd_msg, *fgd_ret_msg;
 	int size = 0;
 
-	nlh = (struct nlmsghdr *)skb->data;
-	if (!nlmsg_ok(nlh, skb->len))
+	if (skb->len < NLMSG_HDRLEN)
 		return;
+	nlh = (struct nlmsghdr *)skb->data;
+	if (!nlmsg_ok(nlh, skb->len)) {
+		/* A.40 includes alignment in nlmsg_len but omits the trailing bytes. */
+		if (nlh->nlmsg_len == NLMSG_ALIGN(skb->len) &&
+		    of_machine_is_compatible("oppo,a83"))
+			a40_fg_receive(skb, nlh);
+		return;
+	}
 	pid = NETLINK_CREDS(skb)->pid;
 	uid = NETLINK_CREDS(skb)->uid;
 	seq = nlh->nlmsg_seq;
