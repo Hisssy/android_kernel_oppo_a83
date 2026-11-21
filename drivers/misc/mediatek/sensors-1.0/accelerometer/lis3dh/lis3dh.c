@@ -28,6 +28,8 @@
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
+#include <linux/of.h>
+#include <linux/pm_wakeup.h>
 #include <linux/miscdevice.h>
 #include <linux/uaccess.h>
 #include <linux/delay.h>
@@ -132,6 +134,12 @@ struct lis3dh_i2c_data {
 	struct i2c_client *client;
 	struct acc_hw *hw;
 	struct hwmsen_convert   cvt;
+
+	struct miscdevice motion_misc;
+	struct input_dev *motion_input;
+	bool motion_armed;
+	unsigned int motion_edges;
+	unsigned long motion_last;
 
 	/*misc*/
 	struct data_resolution *reso;
@@ -1449,6 +1457,169 @@ static struct miscdevice lis3dh_device = {
 	.fops = &lis3dh_fops,
 };
 /*----------------------------------------------------------------------------*/
+/* A.40's StepCounterSensor uses evdev for the significant-motion event. */
+#define LIS3DH_SMD_HANDLE	16
+#define LIS3DH_INT1_CFG		0x30
+#define LIS3DH_INT1_THS		0x32
+#define LIS3DH_INT1_DURATION	0x33
+#define LIS3DH_INT1_ROUTE	BIT(6)
+
+static int lis3dh_motion_write(struct lis3dh_i2c_data *obj, u8 reg, u8 value)
+{
+	int ret = lis_i2c_write_block(obj->client, reg, &value, 1);
+
+	return ret < 0 ? ret : 0;
+}
+
+/* Caller holds lis3dh_op_mutex. */
+static int lis3dh_motion_enable(struct lis3dh_i2c_data *obj, bool enable)
+{
+	int irq = obj->client->irq;
+	int ret;
+
+	if (enable == obj->motion_armed)
+		return 0;
+	if (!enable) {
+		ret = lis3dh_motion_write(obj, LIS3DH_REG_CTL_REG3, 0);
+		disable_irq_wake(irq);
+		obj->motion_armed = false;
+		return ret;
+	}
+
+	/* A.40 uses 6D movement at ~320 mg. Scale its 4 g threshold to 2 g. */
+	ret = lis3dh_motion_write(obj, LIS3DH_INT1_THS, 0x14);
+	if (!ret)
+		ret = lis3dh_motion_write(obj, LIS3DH_INT1_DURATION, 0);
+	if (!ret)
+		ret = lis3dh_motion_write(obj, LIS3DH_INT1_CFG, 0x7f);
+	if (ret)
+		return ret;
+
+	ret = enable_irq_wake(irq);
+	if (ret)
+		return ret;
+	ret = lis3dh_motion_write(obj, LIS3DH_REG_CTL_REG3, LIS3DH_INT1_ROUTE);
+	if (ret) {
+		disable_irq_wake(irq);
+		return ret;
+	}
+	obj->motion_edges = 0;
+	obj->motion_armed = true;
+	return 0;
+}
+
+static irqreturn_t lis3dh_motion_irq(int irq, void *data)
+{
+	struct lis3dh_i2c_data *obj = data;
+	unsigned long now = jiffies;
+
+	mutex_lock(&lis3dh_op_mutex);
+	if (!obj->motion_armed)
+		goto out;
+
+	/* Stock qualifies three edges, masking for 300 ms and expiring at 4 s. */
+	if (obj->motion_edges &&
+	    time_before(now, obj->motion_last + msecs_to_jiffies(300)))
+		goto out;
+	if (obj->motion_edges && time_after(now, obj->motion_last + 4 * HZ))
+		obj->motion_edges = 0;
+
+	obj->motion_last = now;
+	if (++obj->motion_edges == 3) {
+		lis3dh_motion_enable(obj, false);
+		pm_wakeup_event(&obj->client->dev, 1000);
+		input_report_rel(obj->motion_input, REL_Z, 1);
+		input_sync(obj->motion_input);
+		dev_info(&obj->client->dev, "significant motion reported\n");
+	}
+out:
+	mutex_unlock(&lis3dh_op_mutex);
+	return IRQ_HANDLED;
+}
+
+static ssize_t step_cactive_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	return sprintf(buf, "1\n");
+}
+
+static ssize_t step_cactive_store(struct device *dev, struct device_attribute *attr,
+				 const char *buf, size_t count)
+{
+	struct miscdevice *misc = dev_get_drvdata(dev);
+	struct lis3dh_i2c_data *obj = container_of(misc, struct lis3dh_i2c_data, motion_misc);
+	int handle, enable, ret;
+
+	if (sscanf(buf, "%d,%d", &handle, &enable) != 2 || (enable != 0 && enable != 1))
+		return -EINVAL;
+	if (handle != LIS3DH_SMD_HANDLE)
+		return enable ? -EOPNOTSUPP : count;
+
+	mutex_lock(&lis3dh_op_mutex);
+	ret = lis3dh_motion_enable(obj, enable);
+	mutex_unlock(&lis3dh_op_mutex);
+	return ret ? ret : count;
+}
+
+static ssize_t step_cdevnum_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	struct miscdevice *misc = dev_get_drvdata(dev);
+	struct lis3dh_i2c_data *obj = container_of(misc, struct lis3dh_i2c_data, motion_misc);
+	int number;
+
+	if (sscanf(dev_name(&obj->motion_input->dev), "input%d", &number) != 1)
+		return -ENODEV;
+	return sprintf(buf, "%d\n", number);
+}
+
+static DEVICE_ATTR_RW(step_cactive);
+static DEVICE_ATTR_RO(step_cdevnum);
+
+static struct attribute *lis3dh_motion_attrs[] = {
+	&dev_attr_step_cactive.attr,
+	&dev_attr_step_cdevnum.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(lis3dh_motion);
+
+static int lis3dh_motion_setup(struct lis3dh_i2c_data *obj)
+{
+	struct device *dev = &obj->client->dev;
+	int irq = obj->client->irq;
+	int ret;
+
+	obj->motion_input = devm_input_allocate_device(dev);
+	if (!obj->motion_input)
+		return -ENOMEM;
+	obj->motion_input->name = "m_step_c_input";
+	input_set_capability(obj->motion_input, EV_REL, REL_Z);
+	ret = input_register_device(obj->motion_input);
+	if (ret)
+		return ret;
+
+	ret = devm_request_threaded_irq(dev, irq, NULL, lis3dh_motion_irq,
+					IRQF_ONESHOT, "lis3dh-motion", obj);
+	if (ret)
+		return ret;
+	ret = device_init_wakeup(dev, true);
+	if (ret)
+		goto free_irq;
+
+	obj->motion_misc.minor = MISC_DYNAMIC_MINOR;
+	obj->motion_misc.name = "m_step_c_misc";
+	obj->motion_misc.groups = lis3dh_motion_groups;
+	ret = misc_register(&obj->motion_misc);
+	if (!ret)
+		return 0;
+
+	device_init_wakeup(dev, false);
+free_irq:
+	devm_free_irq(dev, irq, obj);
+	obj->motion_misc.this_device = NULL;
+	return ret;
+}
+
 #ifdef CONFIG_PM_SLEEP
 /*----------------------------------------------------------------------------*/
 static int lis3dh_suspend(struct device *dev)
@@ -1464,7 +1635,8 @@ static int lis3dh_suspend(struct device *dev)
 		return -EINVAL;
 	}
 	/* read old data */
-	err = LIS3DH_SetPowerMode(obj->client, false);
+	if (!obj->motion_armed)
+		err = LIS3DH_SetPowerMode(obj->client, false);
 	if (err) {
 		ACC_LOG("write power control fail!!\n");
 		mutex_unlock(&lis3dh_op_mutex);
@@ -1472,7 +1644,8 @@ static int lis3dh_suspend(struct device *dev)
 	}
 
 	atomic_set(&obj->suspend, 1);
-	LIS3DH_power(obj->hw, 0);
+	if (!obj->motion_armed)
+		LIS3DH_power(obj->hw, 0);
 	sensor_suspend = 1;
 	mutex_unlock(&lis3dh_op_mutex);
 	return err;
@@ -1482,7 +1655,7 @@ static int lis3dh_resume(struct device *dev)
 {
 	struct i2c_client *client = to_i2c_client(dev);
 	struct lis3dh_i2c_data *obj = i2c_get_clientdata(client);
-	int err;
+	int err = 0;
 
 	mutex_lock(&lis3dh_op_mutex);
 	if (obj == NULL) {
@@ -1491,8 +1664,10 @@ static int lis3dh_resume(struct device *dev)
 		return -EINVAL;
 	}
 
-	LIS3DH_power(obj->hw, 1);
-	err = LIS3DH_Init(client, 0);
+	if (!obj->motion_armed) {
+		LIS3DH_power(obj->hw, 1);
+		err = LIS3DH_Init(client, 0);
+	}
 	if (err) {
 		mutex_unlock(&lis3dh_op_mutex);
 		ACC_LOG("initialize client fail!!\n");
@@ -1715,6 +1890,12 @@ static int lis3dh_i2c_probe(struct i2c_client *client, const struct i2c_device_i
 	register_early_suspend(&obj->early_drv);
 #endif
 
+	if (of_machine_is_compatible("oppo,a83") && client->irq > 0) {
+		err = lis3dh_motion_setup(obj);
+		if (err)
+			dev_warn(&client->dev, "significant motion unavailable: %d\n", err);
+	}
+
 	ACC_LOG("%s: OK\n", __func__);
 	lis3dh_init_flag = 0;
 	return 0;
@@ -1736,6 +1917,17 @@ exit:
 static int lis3dh_i2c_remove(struct i2c_client *client)
 {
 	int err = 0;
+
+	struct lis3dh_i2c_data *obj = i2c_get_clientdata(client);
+
+	if (obj->motion_misc.this_device) {
+		misc_deregister(&obj->motion_misc);
+		mutex_lock(&lis3dh_op_mutex);
+		lis3dh_motion_enable(obj, false);
+		mutex_unlock(&lis3dh_op_mutex);
+		devm_free_irq(&client->dev, client->irq, obj);
+		device_init_wakeup(&client->dev, false);
+	}
 
 	err = lis3dh_delete_attr(&(lis3dh_init_info.platform_diver_addr->driver));
 	if (err)
