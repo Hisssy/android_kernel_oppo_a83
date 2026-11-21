@@ -63,6 +63,7 @@
 
 #include <mtk_gauge_class.h>
 #include "mtk_battery_internal.h"
+#include "mtk_battery_a83_profile.h"
 #include <mach/mtk_battery_property.h>
 #include <mtk_gauge_time_service.h>
 #include <mt-plat/upmu_common.h>
@@ -1377,36 +1378,234 @@ void update_fg_dbg_tool_value(void)
 	/* Todo: backup variables */
 }
 
-static void nl_send_to_user(u32 pid, int seq, struct fgd_nl_msg_t *reply_msg)
+/* ColorOS A.40 uses the original GM3 five-word Netlink header. */
+struct a40_fg_msg {
+	u32 cmd;
+	u32 subcmd;
+	u32 parameter;
+	u32 data_len;
+	u32 reply_len;
+	u8 data[];
+};
+
+static u32 a40_fg_portid;
+
+/* Command numbers verified against the A.40 kernel dispatch table. */
+#define A40_FG_CMD(number, op) [number] = FG_DAEMON_CMD_##op + 1
+static const u8 a40_fg_commands[] = {
+	A40_FG_CMD(2, IS_BAT_EXIST),
+	A40_FG_CMD(3, GET_INIT_FLAG),
+	A40_FG_CMD(4, SET_INIT_FLAG),
+	A40_FG_CMD(7, CHECK_FG_DAEMON_VERSION),
+	A40_FG_CMD(8, FGADC_RESET),
+	A40_FG_CMD(9, GET_TEMPERTURE),
+	A40_FG_CMD(10, GET_RAC),
+	A40_FG_CMD(11, GET_PTIM_VBAT),
+	A40_FG_CMD(12, GET_PTIM_I),
+	A40_FG_CMD(13, IS_CHARGER_EXIST),
+	A40_FG_CMD(14, GET_HW_OCV),
+	A40_FG_CMD(15, GET_FG_HW_CAR),
+	A40_FG_CMD(16, SET_FG_BAT_INT1_GAP),
+	A40_FG_CMD(17, SET_FG_BAT_TMP_GAP),
+	A40_FG_CMD(18, SET_FG_BAT_INT2_HT_GAP),
+	A40_FG_CMD(19, ENABLE_FG_BAT_INT2_HT),
+	A40_FG_CMD(20, SET_FG_BAT_INT2_LT_GAP),
+	A40_FG_CMD(21, ENABLE_FG_BAT_INT2_LT),
+	A40_FG_CMD(22, IS_BAT_PLUGOUT),
+	A40_FG_CMD(23, IS_BAT_CHARGING),
+	A40_FG_CMD(24, GET_CHARGER_STATUS),
+	A40_FG_CMD(25, SET_SW_OCV),
+	A40_FG_CMD(26, GET_SHUTDOWN_DURATION_TIME),
+	A40_FG_CMD(27, GET_BAT_PLUG_OUT_TIME),
+	A40_FG_CMD(28, GET_IS_FG_INITIALIZED),
+	A40_FG_CMD(29, SET_IS_FG_INITIALIZED),
+	A40_FG_CMD(30, SET_FG_RESET_RTC_STATUS),
+	A40_FG_CMD(31, IS_HWOCV_UNRELIABLE),
+	A40_FG_CMD(32, GET_FG_CURRENT_AVG),
+	A40_FG_CMD(33, SET_FG_TIME),
+	A40_FG_CMD(34, GET_FG_TIME),
+	A40_FG_CMD(35, GET_ZCV),
+	A40_FG_CMD(36, GET_FG_SW_CAR_NAFG_CNT),
+	A40_FG_CMD(37, GET_FG_SW_CAR_NAFG_DLTV),
+	A40_FG_CMD(38, GET_FG_SW_CAR_NAFG_C_DLTV),
+	A40_FG_CMD(39, SET_NAG_ZCV),
+	A40_FG_CMD(40, SET_NAG_ZCV_EN),
+	A40_FG_CMD(41, SET_NAG_C_DLTV),
+	A40_FG_CMD(42, SET_ZCV_INTR),
+	A40_FG_CMD(43, SET_FG_QUSE),
+	A40_FG_CMD(45, SET_FG_DC_RATIO),
+	A40_FG_CMD(46, SET_BATTERY_CYCLE_THRESHOLD),
+	A40_FG_CMD(47, SOFF_RESET),
+	A40_FG_CMD(48, NCAR_RESET),
+	A40_FG_CMD(49, GET_IMIX),
+	A40_FG_CMD(50, GET_AGING_FACTOR_CUST),
+	A40_FG_CMD(51, GET_D0_C_SOC_CUST),
+	A40_FG_CMD(52, GET_D0_V_SOC_CUST),
+	A40_FG_CMD(53, GET_UISOC_CUST),
+	A40_FG_CMD(54, IS_KPOC),
+	A40_FG_CMD(55, GET_NAFG_VBAT),
+	A40_FG_CMD(56, GET_HW_INFO),
+	A40_FG_CMD(57, SET_KERNEL_SOC),
+	A40_FG_CMD(58, SET_KERNEL_UISOC),
+	A40_FG_CMD(59, SET_KERNEL_INIT_VBAT),
+	A40_FG_CMD(60, SET_BAT_PLUGOUT_INTR),
+	A40_FG_CMD(61, SET_IAVG_INTR),
+	A40_FG_CMD(62, SET_FG_SHUTDOWN_COND),
+	A40_FG_CMD(63, GET_FG_SHUTDOWN_COND),
+	A40_FG_CMD(64, ENABLE_FG_VBAT_L_INT),
+	A40_FG_CMD(65, ENABLE_FG_VBAT_H_INT),
+	A40_FG_CMD(66, SET_FG_VBAT_L_TH),
+	A40_FG_CMD(67, SET_FG_VBAT_H_TH),
+	A40_FG_CMD(68, SET_CAR_TUNE_VALUE),
+	A40_FG_CMD(69, GET_FG_CURRENT_IAVG_VALID),
+	A40_FG_CMD(70, GET_RTC_UI_SOC),
+	A40_FG_CMD(71, SET_RTC_UI_SOC),
+	A40_FG_CMD(72, SET_FG_BAT_TMP_C_GAP),
+	A40_FG_CMD(73, IS_BATTERY_CYCLE_RESET),
+	A40_FG_CMD(74, GET_RTC_TWO_SEC_REBOOT),
+	A40_FG_CMD(75, GET_RTC_INVALID),
+	A40_FG_CMD(76, GET_VBAT),
+	A40_FG_CMD(77, GET_DISABLE_NAFG),
+	A40_FG_CMD(78, DUMP_LOG),
+};
+#undef A40_FG_CMD
+
+static void fg_send_packet(u32 pid, int seq, const void *header,
+			   size_t header_len, const void *payload,
+			   size_t data_len)
 {
 	struct sk_buff *skb;
 	struct nlmsghdr *nlh;
-	/* int size=sizeof(struct fgd_nl_msg_t); */
-	int size = reply_msg->fgd_data_len + FGD_NL_MSG_T_HDR_LEN;
-	int len = NLMSG_SPACE(size);
+	int size = header_len + data_len;
 	void *data;
 	int ret;
 
-	reply_msg->identity = FGD_NL_MAGIC;
-
-	skb = alloc_skb(len, GFP_ATOMIC);
+	skb = nlmsg_new(size, GFP_ATOMIC);
 	if (!skb)
 		return;
 
 	nlh = nlmsg_put(skb, pid, seq, 0, size, 0);
 	data = NLMSG_DATA(nlh);
-	memcpy(data, reply_msg, size);
-	NETLINK_CB(skb).portid = 0;	/* from kernel */
-	NETLINK_CB(skb).dst_group = 0;	/* unicast */
+	memcpy(data, header, header_len);
+	if (data_len)
+		memcpy(data + header_len, payload, data_len);
+	NETLINK_CB(skb).portid = 0;
+	NETLINK_CB(skb).dst_group = 0;
 
 	ret = netlink_unicast(gm.daemo_nl_sk, skb, pid, MSG_DONTWAIT);
-	if (ret < 0) {
-		bm_err("[Netlink] send failed %d\n", ret);
+	if (ret < 0)
+		bm_debug("[Netlink] send failed %d\n", ret);
+}
+
+static void nl_send_to_user(u32 pid, int seq, struct fgd_nl_msg_t *reply_msg)
+{
+	if (pid == READ_ONCE(a40_fg_portid)) {
+		struct a40_fg_msg notify = {
+			.cmd = 6,
+			.data_len = reply_msg->fgd_data_len,
+		};
+
+		/* Kernel-command notifications do not exist on A.40. */
+		if (reply_msg->fgd_subcmd)
+			return;
+		fg_send_packet(pid, seq, &notify, sizeof(notify),
+			       reply_msg->fgd_data, notify.data_len);
 		return;
 	}
-	/*bm_debug("[Netlink] reply_user: netlink_unicast- ret=%d\n", ret); */
 
+	reply_msg->identity = FGD_NL_MAGIC;
+	fg_send_packet(pid, seq, reply_msg, FGD_NL_MSG_T_HDR_LEN,
+		       reply_msg->fgd_data, reply_msg->fgd_data_len);
+}
 
+static void a40_fg_receive(struct sk_buff *skb, struct nlmsghdr *nlh)
+{
+	const struct a40_fg_msg *old = NLMSG_DATA(nlh);
+	struct a40_fg_msg reply = {};
+	struct fgd_nl_msg_t *request, *response;
+	u32 portid = NETLINK_CB(skb).portid;
+	u32 cmd;
+	int soc;
+
+	BUILD_BUG_ON(sizeof(struct a40_fg_msg) != 20);
+	BUILD_BUG_ON(sizeof(a40_fg_profile) != 6252);
+
+	if (!portid || !uid_eq(NETLINK_CREDS(skb)->uid, GLOBAL_ROOT_UID) ||
+	    nlmsg_len(nlh) < sizeof(*old) ||
+	    old->data_len > nlmsg_len(nlh) - sizeof(*old) ||
+	    old->data_len > FGD_NL_MSG_MAX_LEN ||
+	    old->reply_len > FGD_NL_MSG_MAX_LEN)
+		return;
+
+	reply.cmd = old->cmd;
+	switch (old->cmd) {
+	case 0:
+		bm_debug("[A.40 FG] %.*s\n", (int)old->data_len, old->data);
+		goto ack;
+	case 1:
+		if (old->reply_len < sizeof(a40_fg_profile))
+			return;
+		reply.data_len = sizeof(a40_fg_profile);
+		fg_send_packet(portid, nlh->nlmsg_seq, &reply, sizeof(reply),
+			       a40_fg_profile, reply.data_len);
+		return;
+	case 5:
+		if (old->data_len != sizeof(portid) ||
+		    memcmp(old->data, &portid, sizeof(portid)))
+			return;
+		WRITE_ONCE(a40_fg_portid, portid);
+		WRITE_ONCE(gm.g_fgd_pid, portid);
+		bm_notice("[A.40 FG] daemon registered on port %u\n", portid);
+		goto ack;
+	case 6:
+	case 44:
+		return;
+	default:
+		break;
+	}
+
+	if (portid != READ_ONCE(a40_fg_portid) ||
+	    old->cmd >= ARRAY_SIZE(a40_fg_commands) || !a40_fg_commands[old->cmd])
+		return;
+
+	cmd = a40_fg_commands[old->cmd] - 1;
+	if (cmd == FG_DAEMON_CMD_SET_KERNEL_SOC ||
+	    cmd == FG_DAEMON_CMD_SET_KERNEL_UISOC) {
+		if (old->data_len != sizeof(soc))
+			return;
+		memcpy(&soc, old->data, sizeof(soc));
+		if (soc < 0 || soc > 10000)
+			return;
+	}
+
+	if (cmd == FG_DAEMON_CMD_DUMP_LOG && old->data_len >= 4096)
+		return;
+
+	request = vzalloc(2 * sizeof(*request));
+	if (!request)
+		return;
+
+	response = request + 1;
+	request->fgd_cmd = cmd;
+	request->fgd_subcmd = old->subcmd;
+	request->fgd_subcmd_para1 = old->parameter;
+	request->fgd_data_len = old->data_len;
+	request->fgd_ret_data_len = old->reply_len;
+	memcpy(request->fgd_data, old->data, old->data_len);
+
+	/* The old hardware-info and raw SOC commands take only the payload. */
+	if (cmd == FG_DAEMON_CMD_GET_HW_INFO || cmd == FG_DAEMON_CMD_SET_KERNEL_SOC)
+		request->fgd_subcmd_para1 = 0;
+
+	bmd_ctrl_cmd_from_user(request, response);
+	reply.data_len = min(response->fgd_data_len, old->reply_len);
+	fg_send_packet(portid, nlh->nlmsg_seq, &reply, sizeof(reply),
+		       response->fgd_data, reply.data_len);
+	vfree(request);
+	return;
+
+ack:
+	fg_send_packet(portid, nlh->nlmsg_seq, &reply, sizeof(reply), NULL, 0);
 }
 
 static void nl_data_handler(struct sk_buff *skb)
@@ -1420,6 +1619,8 @@ static void nl_data_handler(struct sk_buff *skb)
 	int size = 0;
 
 	nlh = (struct nlmsghdr *)skb->data;
+	if (!nlmsg_ok(nlh, skb->len))
+		return;
 	pid = NETLINK_CREDS(skb)->pid;
 	uid = NETLINK_CREDS(skb)->uid;
 	seq = nlh->nlmsg_seq;
@@ -1428,9 +1629,13 @@ static void nl_data_handler(struct sk_buff *skb)
 
 	fgd_msg = (struct fgd_nl_msg_t *)data;
 
-	if (fgd_msg->identity != FGD_NL_MAGIC) {
-		bm_err("[FGERR]not correct MTKFG netlink packet!%d\n",
-			fgd_msg->identity);
+	if (nlmsg_len(nlh) < FGD_NL_MSG_T_HDR_LEN ||
+	    fgd_msg->identity != FGD_NL_MAGIC) {
+		if (of_machine_is_compatible("oppo,a83")) {
+			a40_fg_receive(skb, nlh);
+			return;
+		}
+		bm_err("[FGERR]not correct MTKFG netlink packet\n");
 		return;
 	}
 
