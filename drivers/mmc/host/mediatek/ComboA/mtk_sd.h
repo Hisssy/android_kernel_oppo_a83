@@ -394,6 +394,9 @@ struct msdc_host {
 #ifdef SDIO_ERROR_BYPASS
 	int                     sdio_error;     /* sdio error can't recovery */
 #endif
+	struct pinctrl          *sd_power_pins;
+	struct pinctrl_state    *sd_power_on;
+	struct pinctrl_state    *sd_power_off;
 	void    (*power_control)(struct msdc_host *host, u32 on);
 	void    (*power_switch)(struct msdc_host *host, u32 on);
 	u32                     power_io;

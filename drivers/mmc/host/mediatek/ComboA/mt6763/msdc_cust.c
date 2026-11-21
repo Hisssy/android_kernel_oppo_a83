@@ -26,6 +26,7 @@
 #include <linux/clk.h>
 #include <linux/slab.h>
 #include <linux/of_gpio.h>
+#include <linux/pinctrl/consumer.h>
 
 #include "mtk_sd.h"
 #include "dbg.h"
@@ -286,6 +287,7 @@ void msdc_emmc_power(struct msdc_host *host, u32 on)
 void msdc_sd_power(struct msdc_host *host, u32 on)
 {
 	u32 card_on = on;
+	int ret;
 
 	switch (host->id) {
 	case 1:
@@ -294,9 +296,24 @@ void msdc_sd_power(struct msdc_host *host, u32 on)
 		msdc_set_rdsel(host, MSDC_TDRDSEL_CUST, 0);
 		if (host->hw->flags & MSDC_SD_NEED_POWER)
 			card_on = 1;
-		/* VMCH VOLSEL */
-		msdc_ldo_power(card_on, host->mmc->supply.vmmc, VOL_3000,
-			&host->power_flash);
+		if (host->sd_power_pins) {
+			ret = pinctrl_select_state(host->sd_power_pins,
+				on ? host->sd_power_on : host->sd_power_off);
+			if (ret) {
+				dev_err(mmc_dev(host->mmc),
+					"external SD power %s failed: %d\n",
+					on ? "on" : "off", ret);
+			} else {
+				/* Match the A.40 delay before switching VMC. */
+				udelay(300);
+				dev_info(mmc_dev(host->mmc),
+					 "external SD power %s\n", on ? "on" : "off");
+			}
+		} else {
+			/* VMCH VOLSEL */
+			msdc_ldo_power(card_on, host->mmc->supply.vmmc, VOL_3000,
+				&host->power_flash);
+		}
 		/* VMC VOLSEL */
 		msdc_ldo_power(on, host->mmc->supply.vqmmc, VOL_3000,
 			&host->power_io);
@@ -1215,6 +1232,22 @@ int msdc_of_parse(struct platform_device *pdev, struct mmc_host *mmc)
 	}
 	host->id = id;
 	pdev->id = id;
+
+	/* A83's slot supply is switched by GPIO 90 through these DT states. */
+	if (id == 1 && of_machine_is_compatible("oppo,a83") &&
+	    of_property_match_string(np, "pinctrl-names", "msdc1_on") >= 0) {
+		host->sd_power_pins = devm_pinctrl_get(&pdev->dev);
+		if (IS_ERR(host->sd_power_pins))
+			return PTR_ERR(host->sd_power_pins);
+
+		host->sd_power_on = pinctrl_lookup_state(host->sd_power_pins, "msdc1_on");
+		if (IS_ERR(host->sd_power_on))
+			return PTR_ERR(host->sd_power_on);
+
+		host->sd_power_off = pinctrl_lookup_state(host->sd_power_pins, "msdc1_off");
+		if (IS_ERR(host->sd_power_off))
+			return PTR_ERR(host->sd_power_off);
+	}
 
 	pr_info("DT probe %s%d!\n", pdev->dev.of_node->name, id);
 
