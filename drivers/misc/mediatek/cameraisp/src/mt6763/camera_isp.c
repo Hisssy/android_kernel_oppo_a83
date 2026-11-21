@@ -3592,9 +3592,10 @@ static int ISP_ReadReg(struct ISP_REG_IO_STRUCT *pRegIo)
 	/*  */
 	struct ISP_REG_STRUCT reg;
 	/* unsigned int* pData = (unsigned int*)pRegIo->Data; */
-	struct ISP_REG_STRUCT *pData = (struct ISP_REG_STRUCT *)pRegIo->pData;
+	struct ISP_REG_STRUCT __user *pData = pRegIo->pData;
 
-	module = pData->module;
+	if (get_user(module, &pData->module))
+		return -EFAULT;
 
 	switch (module) {
 	case ISP_CAM_A_IDX:
@@ -3641,7 +3642,7 @@ static int ISP_ReadReg(struct ISP_REG_IO_STRUCT *pRegIo)
 
 
 	for (i = 0; i < pRegIo->Count; i++) {
-		if (get_user(reg.Addr, (unsigned int *)&pData->Addr) != 0) {
+		if (get_user(reg.Addr, &pData->Addr) != 0) {
 			LOG_ERR("get_user failed\n");
 			Ret = -EFAULT;
 			goto EXIT;
@@ -3658,7 +3659,7 @@ static int ISP_ReadReg(struct ISP_REG_IO_STRUCT *pRegIo)
 		/*  */
 		/* printk("[KernelRDReg]addr(0x%x),value()0x%x\n",ISP_ADDR_CAMINF + reg.Addr,reg.Val); */
 
-		if (put_user(reg.Val, (unsigned int *) &(pData->Val)) != 0) {
+		if (put_user(reg.Val, &pData->Val) != 0) {
 			LOG_ERR("put_user failed\n");
 			Ret = -EFAULT;
 			goto EXIT;
