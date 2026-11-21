@@ -18,3 +18,5 @@ obj-$(CONFIG_MTK_STK3332_V2000)	+=  stk3332_v2000/
 obj-$(CONFIG_MTK_STK3332SV)   +=  stk3332sv/
 obj-$(CONFIG_MTK_LTR559)	+=  ltr559/
 #prize added by huarui, sensor driver, 20190111-end
+
+obj-$(CONFIG_MTK_APDS9921_A83) += apds9921-a83.o

@@ -411,7 +411,7 @@ static ssize_t acc_store_delay(struct device *dev, struct device_attribute *attr
 	return err ? err : count;
 }
 
-static DEVICE_ATTR(accdelay, 0644, NULL, acc_store_delay);
+static DEVICE_ATTR(accdelay, 0200, NULL, acc_store_delay);
 #endif
 
 static ssize_t acc_store_batch(struct device *dev, struct device_attribute *attr,
