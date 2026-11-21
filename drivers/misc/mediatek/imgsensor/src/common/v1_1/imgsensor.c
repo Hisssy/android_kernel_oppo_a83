@@ -33,11 +33,7 @@
 #endif
 
 #ifdef CONFIG_MTK_CCU
-#ifdef CONFIG_MACH_MT6763
-#include "ccu_inc.h"
-#else
 #include "ccu_imgsensor_if.h"
-#endif
 #endif
 
 #include "kd_camera_typedef.h"
@@ -1063,14 +1059,6 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 			SENSOR_VC_INFO_STRUCT *pVcInfo = NULL;
 			unsigned long long *pFeaturePara_64 = (unsigned long long *)pFeaturePara;
 			void *usr_ptr = (void *)(uintptr_t) (*(pFeaturePara_64 + 1));
-			size_t info_size = sizeof(*pVcInfo);
-
-#if defined(CONFIG_MTK_IMGSENSOR_A83) && defined(CONFIG_COMPAT)
-			/* A.40's 32-bit HAL provides room for VC0 through VC3. */
-			BUILD_BUG_ON(offsetof(SENSOR_VC_INFO_STRUCT, VC4_ID) != 44);
-			if (is_compat_task())
-				info_size = offsetof(SENSOR_VC_INFO_STRUCT, VC4_ID);
-#endif
 
 			pVcInfo = kmalloc(sizeof(SENSOR_VC_INFO_STRUCT), GFP_KERNEL);
 			if (pVcInfo == NULL) {
@@ -1088,7 +1076,7 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 
 			if (copy_to_user
 			    ((void __user *)usr_ptr, (void *)pVcInfo,
-				 info_size)) {
+			     sizeof(SENSOR_VC_INFO_STRUCT))) {
 
 				PK_DBG("[CAMERA_HW]ERROR: copy_to_user fail\n");
 			}
@@ -1421,14 +1409,8 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 						       (unsigned char *)pFeaturePara,
 						       (unsigned int *)&FeatureParaLen);
 #ifdef CONFIG_MTK_CCU
-		if (pFeatureCtrl->FeatureId == SENSOR_FEATURE_SET_FRAMERATE &&
-		    FeatureParaLen >= sizeof(int32_t)) {
-#ifdef CONFIG_MACH_MT6763
-			ccu_set_current_fps(*((int32_t *)pFeaturePara));
-#else
+		if (pFeatureCtrl->FeatureId == SENSOR_FEATURE_SET_FRAMERATE)
 			ccu_set_current_fps((int32_t)psensor->inst.sensor_idx, *((int32_t *) pFeaturePara));
-#endif
-		}
 #endif
 		break;
 	}
