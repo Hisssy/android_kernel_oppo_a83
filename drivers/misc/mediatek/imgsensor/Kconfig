@@ -5,3 +5,7 @@ config MTK_IMGSENSOR
     CONFIG_MTK_IMGSENSOR
 
 source "drivers/misc/mediatek/imgsensor/src/Kconfig"
+
+config MTK_IMGSENSOR_A83
+	bool "OPPO A83 A.40 camera sensors"
+	depends on MTK_IMGSENSOR && MACH_MT6763

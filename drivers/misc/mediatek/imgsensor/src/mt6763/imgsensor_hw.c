@@ -103,11 +103,13 @@ static enum IMGSENSOR_RETURN imgsensor_hw_power_sequence(
 
 	ppwr_info = ppwr_seq->pwr_info;
 	/*prize  add  for camera esd by zhuzhengjiang    20190610-begin*/
-	if(sensor_idx ==0 && pwr_status == IMGSENSOR_HW_POWER_STATUS_ON)
+	if (!IS_ENABLED(CONFIG_MTK_IMGSENSOR_A83) &&
+	    sensor_idx == 0 && pwr_status == IMGSENSOR_HW_POWER_STATUS_ON)
 	{
 		set_avdd_regulator(1);
 	}
-	else if(sensor_idx ==0 && pwr_status == IMGSENSOR_HW_POWER_STATUS_OFF)
+	else if (!IS_ENABLED(CONFIG_MTK_IMGSENSOR_A83) &&
+		 sensor_idx == 0 && pwr_status == IMGSENSOR_HW_POWER_STATUS_OFF)
 	{
 		set_avdd_regulator(0);
 	}

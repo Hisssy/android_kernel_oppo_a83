@@ -21,9 +21,14 @@
 //!    This can avoid I2C error during searching sensor.
 //! 2. This file should be the same as mediatek\custom\common\hal\imgsensor\src\sensorlist.cpp
 struct IMGSENSOR_INIT_FUNC_LIST kdSensorList[MAX_NUM_OF_SUPPORT_SENSOR] = {
+#if defined(CONFIG_MTK_IMGSENSOR_A83) && defined(OV13855_MIPI_RAW)
+	{OV13855_SENSOR_ID, SENSOR_DRVNAME_OV13855_MIPI_RAW, OV13855_MIPI_RAW_SensorInit},
+#endif
 	/*IMX*/
 //prize-add s5k4h7yx-pengzhipeng-20190916-start
-#if defined (S5K4H7YX_MIPI_RAW)
+#if defined(S5K4H7YX_MIPI_RAW) && defined(CONFIG_MTK_IMGSENSOR_A83)
+	{S5K4H7YX_SENSOR_ID, "S5K4H7_mipi_raw", S5K4H7YX_MIPI_RAW_SensorInit},
+#elif defined(S5K4H7YX_MIPI_RAW)
     {S5K4H7YX_SENSOR_ID,SENSOR_DRVNAME_S5K4H7YX_MIPI_RAW,S5K4H7YX_MIPI_RAW_SensorInit},
 #endif	/*IMX*/
 //prize-add s5k4h7yx-pengzhipeng-20190916-end

@@ -164,6 +164,24 @@ struct IMGSENSOR_HW_POWER_SEQ platform_power_sequence[] = {
 
 /* Legacy design */
 struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
+#ifdef CONFIG_MTK_IMGSENSOR_A83
+	{SENSOR_DRVNAME_OV13855_MIPI_RAW, {
+		{SensorMCLK, Vol_High, 0},
+		{DVDD, Vol_1200, 5},
+		{AVDD, Vol_2800, 1},
+		{DOVDD, Vol_1800, 1},
+		{AFVDD, Vol_2800, 1},
+		{RST, Vol_High, 2},
+	}},
+	{"S5K4H7_mipi_raw", {
+		{SensorMCLK, Vol_High, 0},
+		{AVDD, Vol_2800, 0},
+		{DOVDD, Vol_1800, 0},
+		{DVDD, Vol_1200, 0},
+		{RST, Vol_Low, 0},
+		{RST, Vol_High, 5},
+	}},
+#endif
 //prize fsd
 #if defined(IMX499_MIPI_RAW)
 	{
@@ -198,7 +216,7 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 	},
 #endif
 
-#if defined(S5K4H7YX_MIPI_RAW)
+#if defined(S5K4H7YX_MIPI_RAW) && !defined(CONFIG_MTK_IMGSENSOR_A83)
 	{
 		SENSOR_DRVNAME_S5K4H7YX_MIPI_RAW,
 		{

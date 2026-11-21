@@ -39,7 +39,7 @@ struct REGULATOR_CTRL regulator_control[REGULATOR_TYPE_MAX_NUM] = {
 	{"vcamio"},
 	{"vcamaf"},
 	/*zhengjiang.zhu@Koobee.Camera.Driver  2018/10/27  modify for subcamera power */
-#if defined(CONFIG_PROJECT_KOOBEE_K605) || defined(CONFIG_PROJECT_KOOBEE_K6305) || defined(CONFIG_PROJECT_KOOBEE_K6073)  || defined(CONFIG_PROJECT_KOOBEE_K6303)
+#if defined(CONFIG_MTK_IMGSENSOR_A83) || defined(CONFIG_PROJECT_KOOBEE_K605) || defined(CONFIG_PROJECT_KOOBEE_K6305) || defined(CONFIG_PROJECT_KOOBEE_K6073)  || defined(CONFIG_PROJECT_KOOBEE_K6303)
 	{"vcama"}, //vcama_sub fsd prize 
 	{"vcamd"},//vcamd_sub fsd prize 
 	{"vcamio"},//vcamio_sub fsd prize 
@@ -294,7 +294,8 @@ static enum IMGSENSOR_RETURN regulator_set(
 	atomic_t	*enable_cnt;
 
 
-	if (pin > IMGSENSOR_HW_PIN_DOVDD   ||
+	if (pin > (IS_ENABLED(CONFIG_MTK_IMGSENSOR_A83) ?
+		   IMGSENSOR_HW_PIN_AFVDD : IMGSENSOR_HW_PIN_DOVDD) ||
 		pin < IMGSENSOR_HW_PIN_AVDD    ||
 		pin_state < IMGSENSOR_HW_PIN_STATE_LEVEL_0 ||
 		pin_state >= IMGSENSOR_HW_PIN_STATE_LEVEL_HIGH)
@@ -317,7 +318,7 @@ static enum IMGSENSOR_RETURN regulator_set(
 	    preg->enable_cnt + (reg_type_offset + pin - IMGSENSOR_HW_PIN_AVDD);
 
 	//prize-modify-pengzhipeng-201905-start
-	if(pin == DVDD)
+	if (!IS_ENABLED(CONFIG_MTK_IMGSENSOR_A83) && pin == DVDD)
 	{
 		regulator_init(pinstance);
 	}

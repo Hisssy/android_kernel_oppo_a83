@@ -65,6 +65,9 @@ subdir-ccflags-y		+= -I$(srctree)/drivers/misc/mediatek/imgsensor/src/$(MTK_PLAT
 endif
 
 $(foreach drv,$(subst $\",,$(CONFIG_CUSTOM_KERNEL_IMGSENSOR)),$(eval $(call FILTER_PROJECT_DRV,$(drv))))
+ifeq ($(CONFIG_MTK_IMGSENSOR_A83),y)
+platform_drv := $(patsubst ov13855_mipi_raw,../common/v1_1/ov13855_mipi_raw,$(platform_drv))
+endif
 custom_kernel_imgsensor_by_platform := $(addsuffix /, $(shell echo $(platform_drv)))
 custom_kernel_imgsensor_by_project := $(addsuffix /, $(shell echo $(project_drv)))
 

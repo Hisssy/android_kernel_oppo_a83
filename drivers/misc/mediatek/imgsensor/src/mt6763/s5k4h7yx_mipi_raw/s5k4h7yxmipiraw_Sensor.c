@@ -1398,6 +1398,8 @@ static kal_uint32 get_imgsensor_id(UINT32 *sensor_id)
 			*sensor_id = return_sensor_id();
 		        LOG_INF("s5k4h7yxmipiraw_Sensor get_imgsensor_id *sensor_id = %x\r\n", *sensor_id);
 			if (*sensor_id == imgsensor_info.sensor_id) {
+				if (IS_ENABLED(CONFIG_MTK_IMGSENSOR_A83))
+					return ERROR_NONE;
 			//app_get_back_sensor_name("s5k4H7");
 
 
