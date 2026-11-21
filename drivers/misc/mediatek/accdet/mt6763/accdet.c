@@ -14,6 +14,7 @@
 #include <linux/timer.h>
 #include <linux/of.h>
 #include <linux/of_irq.h>
+#include <linux/switch.h>
 #ifdef CONFIG_ACCDET_EINT
 #include <linux/gpio.h>
 #endif
@@ -158,6 +159,12 @@ static struct class *accdet_class;
 static struct device *accdet_nor_device;
 static struct input_dev *kpd_accdet_dev;
 static dev_t accdet_devno;
+#if IS_REACHABLE(CONFIG_SWITCH)
+static struct switch_dev a83_headset_switch = {
+	.name = "h2w",
+};
+static bool a83_headset_switch_registered;
+#endif
 
 static struct workqueue_struct *accdet_workqueue;
 static struct workqueue_struct *accdet_eint_workqueue;
@@ -445,6 +452,12 @@ static int key_check(int b)
 
 static void send_accdet_status_event(int cable_type, int status)
 {
+#if IS_REACHABLE(CONFIG_SWITCH)
+	/* A.40 consumes the legacy switch uevent for wired audio routing. */
+	if (a83_headset_switch_registered)
+		switch_set_state(&a83_headset_switch, status ? cable_type : NO_DEVICE);
+#endif
+
 	switch (cable_type) {
 	case HEADSET_NO_MIC:
 		input_report_switch(kpd_accdet_dev, SW_HEADPHONE_INSERT, status);
@@ -2296,6 +2309,16 @@ int mt_accdet_probe(struct platform_device *dev)
 	if (input_register_device(kpd_accdet_dev))
 		ACCDET_ERROR("[mt_accdet_probe]kpd_accdet_dev register : fail!\n");
 
+#if IS_REACHABLE(CONFIG_SWITCH)
+	if (of_machine_is_compatible("oppo,a83")) {
+		ret = switch_dev_register(&a83_headset_switch);
+		if (ret)
+			dev_err(&dev->dev, "cannot register A83 h2w switch: %d\n", ret);
+		else
+			a83_headset_switch_registered = true;
+	}
+#endif
+
 	/* wake lock */
 	wake_lock_init(&accdet_suspend_lock, WAKE_LOCK_SUSPEND, "accdet wakelock");
 	wake_lock_init(&accdet_irq_lock, WAKE_LOCK_SUSPEND, "accdet irq wakelock");
@@ -2377,6 +2400,12 @@ void mt_accdet_remove(void)
 	/* cancel_delayed_work(&accdet_work); */
 	destroy_workqueue(accdet_eint_workqueue);
 	destroy_workqueue(accdet_workqueue);
+#if IS_REACHABLE(CONFIG_SWITCH)
+	if (a83_headset_switch_registered) {
+		a83_headset_switch_registered = false;
+		switch_dev_unregister(&a83_headset_switch);
+	}
+#endif
 	device_del(accdet_nor_device);
 	class_destroy(accdet_class);
 	cdev_del(accdet_cdev);

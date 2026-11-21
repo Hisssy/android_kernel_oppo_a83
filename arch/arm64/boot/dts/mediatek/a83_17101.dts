@@ -5,10 +5,28 @@
 #endif
 
 #include "mt6763.dts"
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
 
 / {
 	compatible = "oppo,a83", "mediatek,mt6763";
 	model = "OPPO A83 (17101)";
+
+	volume-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&a83_volume_default>;
+
+		volume-up {
+			gpios = <&pio 92 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEUP>;
+		};
+
+		volume-down {
+			gpios = <&pio 94 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEDOWN>;
+		};
+	};
 };
 
 /* Match the original boot DTB before LK updates the DRAM map. */
@@ -38,6 +56,15 @@
 };
 
 &pio {
+	a83_volume_default: volume-default {
+		pins {
+			pins = <PINMUX_GPIO92__FUNC_GPIO92 PINMUX_GPIO94__FUNC_GPIO94>;
+			slew-rate = <0>;
+			bias-pull-up = <0>;
+			input-enable;
+		};
+	};
+
 	a83_audio_mosi_off: audio-mosi-off {
 		pins {
 			pins = <PINMUX_GPIO138__FUNC_GPIO138 PINMUX_GPIO139__FUNC_GPIO139>;
