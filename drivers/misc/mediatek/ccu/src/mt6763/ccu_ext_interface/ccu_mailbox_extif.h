@@ -22,7 +22,12 @@
 
 #include "ccu_ext_interface/ccu_ext_interface.h"
 
-#define CCU_MAILBOX_QUEUE_SIZE 8	/*must be power of 2 for modulo operation take work*/
+/* A.40 firmware uses sixteen three-word entries in each mailbox. */
+#ifdef CONFIG_MTK_IMGSENSOR_A83
+#define CCU_MAILBOX_QUEUE_SIZE 16
+#else
+#define CCU_MAILBOX_QUEUE_SIZE 8
+#endif
 
 /******************************************************************************
 * Mailbox is a circular queue

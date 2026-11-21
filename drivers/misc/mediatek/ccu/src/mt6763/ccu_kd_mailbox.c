@@ -28,6 +28,11 @@ static mb_result _mailbox_write_to_buffer(struct ccu_msg_t *task);
 ********************************************************************************/
 mb_result mailbox_init(ccu_mailbox_t *apmcu_mb_addr, ccu_mailbox_t *ccu_mb_addr)
 {
+#ifdef CONFIG_MTK_IMGSENSOR_A83
+		BUILD_BUG_ON(sizeof(struct ccu_msg_t) != 12);
+		BUILD_BUG_ON(sizeof(struct ccu_cmd_s) != 16);
+		BUILD_BUG_ON(sizeof(ccu_mailbox_t) != 200);
+#endif
 		_ccu_mailbox = ccu_mb_addr;
 		_apmcu_mailbox = apmcu_mb_addr;
 
@@ -120,8 +125,9 @@ static int ccu_msg_copy(struct ccu_msg_t *dest, struct ccu_msg_t *src)
 		dest->out_data_ptr = src->out_data_ptr;
 		/*LOG_DBG("dest->out_data_ptr: %d\n", dest->out_data_ptr);*/
 
+#ifndef CONFIG_MTK_IMGSENSOR_A83
 		dest->tg_info = src->tg_info;
-		/*LOG_DBG_MUST("dest->tg_info: %d\n", dest->tg_info);*/
+#endif
 		return 0;
 }
 

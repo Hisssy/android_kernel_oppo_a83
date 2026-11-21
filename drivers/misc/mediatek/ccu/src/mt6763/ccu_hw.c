@@ -455,6 +455,7 @@ irqreturn_t ccu_isr_handler(int irq, void *dev_id)
 				LOG_ERR("wakeup ccuInfo.WaitQueueHead done\n");
 				break;
 			}
+#ifndef CONFIG_MTK_IMGSENSOR_A83
 			case MSG_TO_APMCU_CAM_A_AFO_i:
 			{
 				LOG_DBG
@@ -483,6 +484,7 @@ irqreturn_t ccu_isr_handler(int irq, void *dev_id)
 				LOG_DBG("wakeup ccuInfo.AFBWaitQueueHead done\n");
 				break;
 			}
+#endif
 #endif
 		default:
 			{
@@ -916,7 +918,8 @@ int ccu_force_powerdown(void)
 	if (ccuInfo.IsCcuPoweredOn == 1) {
 		LOG_WARN("CCU kernel drv released on CCU running, try to force shutdown\n");
 		/*Set special isr task to MSG_TO_CCU_SHUTDOWN*/
-		ccu_write_reg(ccu_base, CCU_INFO29, MSG_TO_CCU_SHUTDOWN);
+		ccu_write_reg(ccu_base, CCU_INFO29,
+			      IS_ENABLED(CONFIG_MTK_IMGSENSOR_A83) ? 12 : MSG_TO_CCU_SHUTDOWN);
 		/*Interrupt to CCU*/
 		ccu_write_reg(ccu_base, CCU_INT, 1);
 
