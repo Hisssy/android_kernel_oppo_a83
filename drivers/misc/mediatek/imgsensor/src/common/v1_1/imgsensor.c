@@ -1063,6 +1063,14 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 			SENSOR_VC_INFO_STRUCT *pVcInfo = NULL;
 			unsigned long long *pFeaturePara_64 = (unsigned long long *)pFeaturePara;
 			void *usr_ptr = (void *)(uintptr_t) (*(pFeaturePara_64 + 1));
+			size_t info_size = sizeof(*pVcInfo);
+
+#if defined(CONFIG_MTK_IMGSENSOR_A83) && defined(CONFIG_COMPAT)
+			/* A.40's 32-bit HAL provides room for VC0 through VC3. */
+			BUILD_BUG_ON(offsetof(SENSOR_VC_INFO_STRUCT, VC4_ID) != 44);
+			if (is_compat_task())
+				info_size = offsetof(SENSOR_VC_INFO_STRUCT, VC4_ID);
+#endif
 
 			pVcInfo = kmalloc(sizeof(SENSOR_VC_INFO_STRUCT), GFP_KERNEL);
 			if (pVcInfo == NULL) {
@@ -1080,7 +1088,7 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 
 			if (copy_to_user
 			    ((void __user *)usr_ptr, (void *)pVcInfo,
-			     sizeof(SENSOR_VC_INFO_STRUCT))) {
+				 info_size)) {
 
 				PK_DBG("[CAMERA_HW]ERROR: copy_to_user fail\n");
 			}
