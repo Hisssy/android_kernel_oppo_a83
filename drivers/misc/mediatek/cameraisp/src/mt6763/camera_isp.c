@@ -5987,6 +5987,9 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 			}
 			DebugFlag[1] = sof_count[DebugFlag[0]];
 #endif
+			if (!strcmp(current->comm, "IspEnqThd_TG1"))
+				pr_debug("P1 enq SOF query type=%u sof=%u\n",
+					 DebugFlag[0], DebugFlag[1]);
 		}
 		if (copy_to_user((void *)Param, &DebugFlag[1], sizeof(unsigned int)) != 0) {
 			LOG_ERR("copy to user fail\n");
@@ -6048,6 +6051,11 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 				IrqInfo.EventInfo.UserKey, IrqInfo.EventInfo.St_type, IrqInfo.EventInfo.Status);
 #endif
 			Ret = ISP_WaitIrq(&IrqInfo);
+			if (!strcmp(current->comm, "IspEnqThd_TG1"))
+				pr_debug("P1 enq wait type=%u kind=%u clear=%u status=%#x key=%d result=%d\n",
+					 IrqInfo.Type, IrqInfo.EventInfo.St_type,
+					 IrqInfo.EventInfo.Clear, IrqInfo.EventInfo.Status,
+					 IrqInfo.EventInfo.UserKey, Ret);
 		} else {
 			LOG_ERR("copy_from_user failed\n");
 			Ret = -EFAULT;
