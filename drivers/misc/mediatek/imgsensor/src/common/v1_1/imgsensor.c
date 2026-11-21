@@ -33,7 +33,11 @@
 #endif
 
 #ifdef CONFIG_MTK_CCU
+#ifdef CONFIG_MACH_MT6763
+#include "ccu_inc.h"
+#else
 #include "ccu_imgsensor_if.h"
+#endif
 #endif
 
 #include "kd_camera_typedef.h"
@@ -1409,8 +1413,14 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 						       (unsigned char *)pFeaturePara,
 						       (unsigned int *)&FeatureParaLen);
 #ifdef CONFIG_MTK_CCU
-		if (pFeatureCtrl->FeatureId == SENSOR_FEATURE_SET_FRAMERATE)
+		if (pFeatureCtrl->FeatureId == SENSOR_FEATURE_SET_FRAMERATE &&
+		    FeatureParaLen >= sizeof(int32_t)) {
+#ifdef CONFIG_MACH_MT6763
+			ccu_set_current_fps(*((int32_t *)pFeaturePara));
+#else
 			ccu_set_current_fps((int32_t)psensor->inst.sensor_idx, *((int32_t *) pFeaturePara));
+#endif
+		}
 #endif
 		break;
 	}
