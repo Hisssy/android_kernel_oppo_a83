@@ -18,6 +18,10 @@
  *
  */
 
+#include <linux/compat.h>
+#include <linux/hwmon-sysfs.h>
+#include <linux/of.h>
+
 #include "cust_mag.h"
 #include "akm09911.h"
 #include "mag.h"
@@ -92,6 +96,7 @@ struct akm09911_i2c_data {
 /*----------------------------------------------------------------------------*/
 #ifdef CONFIG_OF
 static const struct of_device_id mag_of_match[] = {
+	{.compatible = "mediatek,akm09911"},
 	{.compatible = "mediatek,msensor"},
 	{},
 };
@@ -1652,6 +1657,308 @@ static struct mag_factory_public akm09911_factory_device = {
 };
 
 /*----------------------------------------------------------------------------*/
+/*
+ * ColorOS A.40's calibration daemon exchanges AKM records with /dev/msensor.
+ * Its Sensor HAL consumes the calibrated values through m_mag_input.
+ */
+#define AKM_A83_WRITE		_IOW(MSENSOR, 0x0b, char *)
+#define AKM_A83_READ		_IOWR(MSENSOR, 0x0c, char *)
+#define AKM_A83_RESET		_IO(MSENSOR, 0x0d)
+#define AKM_A83_SET_MODE	_IOW(MSENSOR, 0x0e, short)
+#define AKM_A83_GET_DATA	_IOR(MSENSOR, 0x0f, char[SENSOR_DATA_SIZE])
+#define AKM_A83_GET_OPEN	_IOR(MSENSOR, 0x11, int)
+#define AKM_A83_GET_CLOSE	_IOR(MSENSOR, 0x12, int)
+#define AKM_A83_GET_ORIENT	_IOR(MSENSOR, 0x13, int)
+#define AKM_A83_GET_INFO	_IOR(MSENSOR, 0x27, char[AKM_SENSOR_INFO_SIZE])
+#define AKM_A83_MAGNETIC	0
+#define AKM_A83_ORIENTATION	1
+
+static DEFINE_MUTEX(akm_a83_lock);
+static struct {
+	struct input_dev *input;
+	struct miscdevice daemon;
+	struct miscdevice hal;
+	unsigned int active;
+	s64 period[2];
+	s64 last_event[2];
+	bool online;
+} akm_a83;
+
+static void akm_a83_report(const int *data)
+{
+	struct input_dev *input = akm_a83.input;
+	s64 now = ktime_get_boot_ns();
+
+	if ((akm_a83.active & BIT(AKM_A83_MAGNETIC)) &&
+	    now - akm_a83.last_event[AKM_A83_MAGNETIC] >= akm_a83.period[AKM_A83_MAGNETIC]) {
+		input_report_abs(input, ABS_X, data[5]);
+		input_report_abs(input, ABS_Y, data[6]);
+		input_report_abs(input, ABS_Z, data[7]);
+		input_report_abs(input, ABS_WHEEL, data[8]);
+		input_report_rel(input, REL_X, 1);
+		input_report_rel(input, REL_HWHEEL, upper_32_bits(now));
+		input_report_rel(input, REL_DIAL, lower_32_bits(now));
+		input_sync(input);
+		akm_a83.last_event[AKM_A83_MAGNETIC] = now;
+	}
+	if ((akm_a83.active & BIT(AKM_A83_ORIENTATION)) &&
+	    now - akm_a83.last_event[AKM_A83_ORIENTATION] >= akm_a83.period[AKM_A83_ORIENTATION]) {
+		input_report_abs(input, ABS_RX, data[13]);
+		input_report_abs(input, ABS_RY, data[14]);
+		input_report_abs(input, ABS_RZ, data[15]);
+		input_report_abs(input, ABS_THROTTLE, data[8]);
+		input_report_rel(input, REL_RX, 1);
+		input_report_rel(input, REL_WHEEL, upper_32_bits(now));
+		input_report_rel(input, REL_MISC, lower_32_bits(now));
+		input_sync(input);
+		akm_a83.last_event[AKM_A83_ORIENTATION] = now;
+	}
+}
+
+static long akm_a83_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	void __user *user = (void __user *)arg;
+	struct akm09911_i2c_data *chip;
+	char bytes[RWBUF_SIZE];
+	int values[26];
+	s64 delays[3];
+	unsigned int length;
+	int active, index;
+	long err = 0;
+
+	if (cmd == AKM_A83_GET_OPEN || cmd == AKM_A83_GET_CLOSE) {
+		err = wait_event_interruptible(open_wq, !READ_ONCE(akm_a83.online) ||
+					       (!!READ_ONCE(akm_a83.active) == (cmd == AKM_A83_GET_OPEN)));
+		if (err)
+			return err;
+		if (!READ_ONCE(akm_a83.online))
+			return -ENODEV;
+		active = !!READ_ONCE(akm_a83.active);
+		return put_user(active, (int __user *)user);
+	}
+
+	mutex_lock(&akm_a83_lock);
+	if (!akm_a83.online) {
+		err = -ENODEV;
+		goto unlock;
+	}
+	chip = i2c_get_clientdata(this_client);
+	switch (cmd) {
+	case AKM_A83_WRITE:
+	case AKM_A83_READ:
+		if (copy_from_user(bytes, user, sizeof(bytes))) {
+			err = -EFAULT;
+			break;
+		}
+		length = (u8)bytes[0];
+		if (length < (cmd == AKM_A83_WRITE ? 2 : 1) || length >= sizeof(bytes)) {
+			err = -EINVAL;
+			break;
+		}
+		if (cmd == AKM_A83_WRITE) {
+			err = AKI2C_TxData(bytes + 1, length);
+		} else {
+			err = AKI2C_RxData(bytes + 1, length);
+			if (!err && copy_to_user(user, bytes, length + 1))
+				err = -EFAULT;
+		}
+		break;
+	case AKM_A83_RESET:
+		err = AKECS_Reset(0);
+		break;
+	case AKM_A83_SET_MODE:
+		err = get_user(bytes[0], (char __user *)user);
+		if (!err)
+			err = AKECS_SetMode(bytes[0]);
+		break;
+	case AKM_A83_GET_DATA:
+		err = AKECS_GetData(bytes, SENSOR_DATA_SIZE);
+		if (!err && copy_to_user(user, bytes, SENSOR_DATA_SIZE))
+			err = -EFAULT;
+		break;
+	case AKM_A83_GET_ORIENT:
+		active = !!(akm_a83.active & BIT(AKM_A83_ORIENTATION));
+		err = put_user(active, (int __user *)user);
+		break;
+	case AKM_A83_GET_INFO:
+		bytes[0] = AK09911_REG_WIA1;
+		err = AKI2C_RxData(bytes, AKM_SENSOR_INFO_SIZE);
+		if (!err && copy_to_user(user, bytes, AKM_SENSOR_INFO_SIZE))
+			err = -EFAULT;
+		break;
+	case ECS_IOCTL_GET_CONF:
+		if (copy_to_user(user, akm_fuse, sizeof(akm_fuse)))
+			err = -EFAULT;
+		break;
+	case ECS_IOCTL_GET_LAYOUT_09911:
+		err = put_user(chip->hw.direction + 1, (char __user *)user);
+		break;
+	case ECS_IOCTL_GET_DELAY_09911:
+		delays[0] = NSEC_PER_SEC;
+		for (index = 0; index < ARRAY_SIZE(akm_a83.period); index++)
+			if (akm_a83.active & BIT(index))
+				delays[0] = min(delays[0], akm_a83.period[index]);
+		delays[1] = delays[2] = delays[0];
+		if (copy_to_user(user, delays, sizeof(delays)))
+			err = -EFAULT;
+		break;
+	case ECS_IOCTL_SET_YPR_09911:
+		if (copy_from_user(values, user, sizeof(values)))
+			err = -EFAULT;
+		else
+			akm_a83_report(values);
+		break;
+	default:
+		err = -ENOTTY;
+		break;
+	}
+
+unlock:
+	mutex_unlock(&akm_a83_lock);
+	return err;
+}
+
+#ifdef CONFIG_COMPAT
+static long akm_a83_compat_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	if (cmd == _IOW(MSENSOR, 0x0b, compat_uptr_t))
+		cmd = AKM_A83_WRITE;
+	else if (cmd == _IOWR(MSENSOR, 0x0c, compat_uptr_t))
+		cmd = AKM_A83_READ;
+	return akm_a83_ioctl(file, cmd, (unsigned long)compat_ptr(arg));
+}
+#endif
+
+static const struct file_operations akm_a83_fops = {
+	.owner = THIS_MODULE,
+	.unlocked_ioctl = akm_a83_ioctl,
+#ifdef CONFIG_COMPAT
+	.compat_ioctl = akm_a83_compat_ioctl,
+#endif
+	.llseek = no_llseek,
+};
+
+static ssize_t akm_a83_show_div(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	return sprintf(buf, "%d\n", to_sensor_dev_attr(attr)->index == AKM_A83_MAGNETIC ? 16 : 64);
+}
+
+static ssize_t akm_a83_store_active(struct device *dev, struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	int index = to_sensor_dev_attr(attr)->index;
+	bool enable;
+	int err;
+
+	err = kstrtobool(buf, &enable);
+	if (err)
+		return err;
+	mutex_lock(&akm_a83_lock);
+	if (enable) {
+		akm_a83.last_event[index] = 0;
+		akm_a83.active |= BIT(index);
+	} else {
+		akm_a83.active &= ~BIT(index);
+	}
+	mutex_unlock(&akm_a83_lock);
+	wake_up_interruptible(&open_wq);
+	return count;
+}
+
+static ssize_t akm_a83_store_delay(struct device *dev, struct device_attribute *attr,
+				  const char *buf, size_t count)
+{
+	int index = to_sensor_dev_attr(attr)->index;
+	s64 delay;
+	int err = kstrtoll(buf, 10, &delay);
+
+	if (err)
+		return err;
+	mutex_lock(&akm_a83_lock);
+	akm_a83.period[index] = clamp_t(s64, delay, 20 * NSEC_PER_MSEC, NSEC_PER_SEC);
+	mutex_unlock(&akm_a83_lock);
+	return count;
+}
+
+static ssize_t akm_a83_show_devnum(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	int number;
+
+	if (sscanf(dev_name(&akm_a83.input->dev), "input%d", &number) != 1)
+		return -ENODEV;
+	return sprintf(buf, "%d\n", number);
+}
+
+static SENSOR_DEVICE_ATTR(magactive, 0644, akm_a83_show_div, akm_a83_store_active, AKM_A83_MAGNETIC);
+static SENSOR_DEVICE_ATTR(magoactive, 0644, akm_a83_show_div, akm_a83_store_active, AKM_A83_ORIENTATION);
+static SENSOR_DEVICE_ATTR(magdelay, 0200, NULL, akm_a83_store_delay, AKM_A83_MAGNETIC);
+static SENSOR_DEVICE_ATTR(magodelay, 0200, NULL, akm_a83_store_delay, AKM_A83_ORIENTATION);
+static DEVICE_ATTR(magdevnum, 0444, akm_a83_show_devnum, NULL);
+
+static struct attribute *akm_a83_attrs[] = {
+	&sensor_dev_attr_magactive.dev_attr.attr,
+	&sensor_dev_attr_magoactive.dev_attr.attr,
+	&sensor_dev_attr_magdelay.dev_attr.attr,
+	&sensor_dev_attr_magodelay.dev_attr.attr,
+	&dev_attr_magdevnum.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(akm_a83);
+
+static int akm_a83_register(struct device *dev)
+{
+	const int axes[] = { ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ };
+	const int markers[] = { REL_X, REL_HWHEEL, REL_DIAL, REL_RX, REL_WHEEL, REL_MISC };
+	struct input_dev *input;
+	int i, err;
+
+	input = devm_input_allocate_device(dev);
+	if (!input)
+		return -ENOMEM;
+	input->name = "m_mag_input";
+	for (i = 0; i < ARRAY_SIZE(axes); i++)
+		input_set_abs_params(input, axes[i], -32768, 32767, 0, 0);
+	for (i = 0; i < ARRAY_SIZE(markers); i++)
+		input_set_capability(input, EV_REL, markers[i]);
+	input_set_abs_params(input, ABS_WHEEL, 0, 64, 0, 0);
+	input_set_abs_params(input, ABS_THROTTLE, 0, 64, 0, 0);
+	err = input_register_device(input);
+	if (err)
+		return err;
+	akm_a83.input = input;
+	akm_a83.active = 0;
+	akm_a83.period[0] = akm_a83.period[1] = 100 * NSEC_PER_MSEC;
+	akm_a83.hal.minor = MISC_DYNAMIC_MINOR;
+	akm_a83.hal.name = "m_mag_misc";
+	akm_a83.hal.groups = akm_a83_groups;
+	err = misc_register(&akm_a83.hal);
+	if (err)
+		return err;
+
+	akm_a83.daemon.minor = MISC_DYNAMIC_MINOR;
+	akm_a83.daemon.name = "msensor";
+	akm_a83.daemon.fops = &akm_a83_fops;
+	WRITE_ONCE(akm_a83.online, true);
+	err = misc_register(&akm_a83.daemon);
+	if (err) {
+		WRITE_ONCE(akm_a83.online, false);
+		misc_deregister(&akm_a83.hal);
+	}
+	return err;
+}
+
+static void akm_a83_unregister(void)
+{
+	misc_deregister(&akm_a83.daemon);
+	misc_deregister(&akm_a83.hal);
+	mutex_lock(&akm_a83_lock);
+	WRITE_ONCE(akm_a83.online, false);
+	akm_a83.active = 0;
+	AKECS_SetMode_PowerDown();
+	mutex_unlock(&akm_a83_lock);
+	wake_up_interruptible(&open_wq);
+}
+
 static int akm09911_i2c_probe(struct i2c_client *client, const struct i2c_device_id *id)
 {
 	int err = 0;
@@ -1696,6 +2003,20 @@ static int akm09911_i2c_probe(struct i2c_client *client, const struct i2c_device
 	if (err < 0) {
 		MAGN_PR_ERR("AKM09911 akm09911_probe: check device connect error\n");
 		goto exit_init_failed;
+	}
+
+	if (of_machine_is_compatible("oppo,a83")) {
+		err = akm09911_create_attr(&akm09911_init_info.platform_diver_addr->driver);
+		if (err)
+			goto exit_kfree;
+		err = akm_a83_register(&client->dev);
+		if (err) {
+			akm09911_delete_attr(&akm09911_init_info.platform_diver_addr->driver);
+			goto exit_kfree;
+		}
+		dev_info(&client->dev, "AKM09911 ColorOS evdev and calibration registered\n");
+		akm09911_init_flag = 1;
+		return 0;
 	}
 
 	err = mag_factory_device_register(&akm09911_factory_device);
@@ -1765,6 +2086,13 @@ static int akm09911_i2c_remove(struct i2c_client *client)
 	err = akm09911_delete_attr(&(akm09911_init_info.platform_diver_addr->driver));
 	if (err)
 		MAGN_PR_ERR("akm09911_delete_attr fail: %d\n", err);
+
+	if (of_machine_is_compatible("oppo,a83")) {
+		akm_a83_unregister();
+		this_client = NULL;
+		kfree(i2c_get_clientdata(client));
+		return 0;
+	}
 
 	this_client = NULL;
 	i2c_unregister_device(client);
