@@ -122,6 +122,7 @@ static struct acc_init_info lis3dh_init_info = {
 };
 #ifdef CONFIG_OF
 static const struct of_device_id accel_of_match[] = {
+	{.compatible = "oppo,lis3dh"},
 	{.compatible = "mediatek,gsensor"},
 	{},
 };

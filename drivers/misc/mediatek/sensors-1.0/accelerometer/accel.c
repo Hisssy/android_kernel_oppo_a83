@@ -11,6 +11,7 @@
 * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
 */
 
+#include <linux/of.h>
 #include <linux/vmalloc.h>
 #include "inc/accel.h"
 #include "inc/accel_factory.h"
@@ -326,6 +327,8 @@ static ssize_t acc_store_active(struct device *dev, struct device_attribute *att
 	mutex_lock(&acc_context_obj->acc_op_mutex);
 	if (!strncmp(buf, "1", 1)) {
 		cxt->enable = 1;
+		if (cxt->idev && cxt->delay_ns < 0)
+			cxt->delay_ns = 200 * NSEC_PER_MSEC;
 		cxt->is_active_data = true;
 	} else if (!strncmp(buf, "0", 1)) {
 		cxt->enable = 0;
@@ -378,8 +381,38 @@ static ssize_t acc_show_active(struct device *dev, struct device_attribute *attr
 static ssize_t acc_show_sensordevnum(struct device *dev,
 				 struct device_attribute *attr, char *buf)
 {
-	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
+	struct input_dev *input = acc_context_obj->idev;
+	int number;
+
+	if (!input)
+		return sprintf(buf, "0\n");
+	if (sscanf(dev_name(&input->dev), "input%d", &number) != 1)
+		return -ENODEV;
+	return sprintf(buf, "%d\n", number);
 }
+
+#ifndef CONFIG_NANOHUB
+static ssize_t acc_store_delay(struct device *dev, struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct acc_context *cxt = acc_context_obj;
+	s64 delay;
+	int err;
+
+	err = kstrtoll(buf, 10, &delay);
+	if (err)
+		return err;
+
+	mutex_lock(&cxt->acc_op_mutex);
+	cxt->delay_ns = clamp_t(s64, delay, NSEC_PER_MSEC, NSEC_PER_SEC);
+	err = acc_enable_and_batch();
+	mutex_unlock(&cxt->acc_op_mutex);
+
+	return err ? err : count;
+}
+
+static DEVICE_ATTR(accdelay, 0644, NULL, acc_store_delay);
+#endif
 
 static ssize_t acc_store_batch(struct device *dev, struct device_attribute *attr,
 				  const char *buf, size_t count)
@@ -387,15 +420,18 @@ static ssize_t acc_store_batch(struct device *dev, struct device_attribute *attr
 	struct acc_context *cxt = acc_context_obj;
 	int handle = 0, flag = 0, err = 0;
 
+	s64 delay, latency;
 	ACC_LOG(" acc_store_batch %s\n", buf);
 	err = sscanf(buf, "%d,%d,%lld,%lld", &handle, &flag,
-		&cxt->delay_ns, &cxt->latency_ns);
+		&delay, &latency);
 	if (err != 4) {
 		ACC_PR_ERR("acc_store_batch param error: err = %d\n", err);
 		return -1;
 	}
 
-	mutex_lock(&acc_context_obj->acc_op_mutex);
+	mutex_lock(&cxt->acc_op_mutex);
+	cxt->delay_ns = cxt->idev ? clamp_t(s64, delay, NSEC_PER_MSEC, NSEC_PER_SEC) : delay;
+	cxt->latency_ns = latency;
 
 #ifdef CONFIG_NANOHUB
 	if (cxt->acc_ctl.is_support_batch)
@@ -633,6 +669,61 @@ static struct attribute_group acc_attribute_group = {
 	.attrs = acc_attributes
 };
 
+#ifndef CONFIG_NANOHUB
+static int acc_legacy_register(struct acc_context *cxt)
+{
+	struct input_dev *input;
+	struct device *dev;
+	int err;
+
+	input = input_allocate_device();
+	if (!input)
+		return -ENOMEM;
+
+	/* A.40 HAL consumes the MediaTek evdev protocol. */
+	input->name = "m_acc_input";
+	input_set_abs_params(input, ABS_X, -32768, 32767, 0, 0);
+	input_set_abs_params(input, ABS_Y, -32768, 32767, 0, 0);
+	input_set_abs_params(input, ABS_Z, -32768, 32767, 0, 0);
+	input_set_abs_params(input, ABS_WHEEL, 0, 64, 0, 0);
+	input_set_capability(input, EV_REL, REL_X);
+	input_set_capability(input, EV_REL, REL_HWHEEL);
+	input_set_capability(input, EV_REL, REL_DIAL);
+	err = input_register_device(input);
+	if (err) {
+		input_free_device(input);
+		return err;
+	}
+
+	cxt->idev = input;
+	cxt->legacy_misc.minor = MISC_DYNAMIC_MINOR;
+	cxt->legacy_misc.name = ACC_MISC_DEV_NAME;
+	err = misc_register(&cxt->legacy_misc);
+	if (err)
+		goto unregister_input;
+
+	dev = cxt->legacy_misc.this_device;
+	err = sysfs_create_group(&dev->kobj, &acc_attribute_group);
+	if (err)
+		goto deregister_misc;
+	err = device_create_file(dev, &dev_attr_accdelay);
+	if (err)
+		goto remove_group;
+
+	kobject_uevent(&dev->kobj, KOBJ_ADD);
+	return 0;
+
+remove_group:
+	sysfs_remove_group(&dev->kobj, &acc_attribute_group);
+deregister_misc:
+	misc_deregister(&cxt->legacy_misc);
+unregister_input:
+	cxt->idev = NULL;
+	input_unregister_device(input);
+	return err;
+}
+#endif
+
 int acc_register_data_path(struct acc_data_path *data)
 {
 	struct acc_context *cxt = NULL;
@@ -667,6 +758,10 @@ int acc_register_control_path(struct acc_control_path *ctl)
 		ACC_LOG("acc register control path fail\n");
 		return -1;
 	}
+#ifndef CONFIG_NANOHUB
+	if (of_machine_is_compatible("oppo,a83"))
+		return acc_legacy_register(cxt);
+#endif
 	/* add misc dev for sensor hal control cmd */
 	err = acc_misc_init(acc_context_obj);
 	if (err) {
@@ -686,7 +781,20 @@ int acc_register_control_path(struct acc_control_path *ctl)
 int acc_data_report(struct acc_data *data)
 {
 	struct sensor_event event;
+	struct input_dev *input = acc_context_obj->idev;
 	int err = 0;
+
+	if (input) {
+		input_report_abs(input, ABS_X, data->x);
+		input_report_abs(input, ABS_Y, data->y);
+		input_report_abs(input, ABS_Z, data->z);
+		input_report_abs(input, ABS_WHEEL, data->status);
+		input_report_rel(input, REL_X, 1);
+		input_report_rel(input, REL_HWHEEL, upper_32_bits(data->timestamp));
+		input_report_rel(input, REL_DIAL, lower_32_bits(data->timestamp));
+		input_sync(input);
+		return 0;
+	}
 
 	memset(&event, 0, sizeof(struct sensor_event));
 
@@ -711,6 +819,9 @@ int acc_bias_report(struct acc_data *data)
 	struct sensor_event event;
 	int err = 0;
 
+	if (acc_context_obj->idev)
+		return -EOPNOTSUPP;
+
 	memset(&event, 0, sizeof(struct sensor_event));
 
 	event.flush_action = BIAS_ACTION;
@@ -729,6 +840,9 @@ int acc_cali_report(struct acc_data *data)
 	struct sensor_event event;
 	int err = 0;
 
+	if (acc_context_obj->idev)
+		return -EOPNOTSUPP;
+
 	memset(&event, 0, sizeof(struct sensor_event));
 
 	event.flush_action = CALI_ACTION;
@@ -746,6 +860,9 @@ int acc_flush_report(void)
 {
 	struct sensor_event event;
 	int err = 0;
+
+	if (acc_context_obj->idev)
+		return -EOPNOTSUPP;
 
 	memset(&event, 0, sizeof(struct sensor_event));
 
@@ -795,6 +912,19 @@ static int acc_probe(void)
 static int acc_remove(void)
 {
 	int err = 0;
+
+	if (acc_context_obj->idev) {
+#ifndef CONFIG_NANOHUB
+		struct miscdevice *misc = &acc_context_obj->legacy_misc;
+
+		device_remove_file(misc->this_device, &dev_attr_accdelay);
+		sysfs_remove_group(&misc->this_device->kobj, &acc_attribute_group);
+		misc_deregister(misc);
+		input_unregister_device(acc_context_obj->idev);
+		kfree(acc_context_obj);
+		return 0;
+#endif
+	}
 
 	sysfs_remove_group(&acc_context_obj->mdev.this_device->kobj, &acc_attribute_group);
 

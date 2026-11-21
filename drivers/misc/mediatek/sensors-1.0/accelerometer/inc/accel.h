@@ -102,6 +102,7 @@ struct acc_drv_obj {
 struct acc_context {
 	struct input_dev   *idev;
 	struct sensor_attr_t   mdev;
+	struct miscdevice legacy_misc;
 	struct work_struct  report;
 	struct mutex acc_op_mutex;
 	atomic_t            delay; /*polling period for reporting input event*/
