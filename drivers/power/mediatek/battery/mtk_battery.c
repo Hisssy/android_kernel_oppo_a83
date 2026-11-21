@@ -1502,11 +1502,13 @@ static void nl_send_to_user(u32 pid, int seq, struct fgd_nl_msg_t *reply_msg)
 	if (pid == READ_ONCE(a40_fg_portid)) {
 		struct a40_fg_msg notify = {
 			.cmd = 6,
+			.subcmd = reply_msg->fgd_subcmd,
+			.parameter = reply_msg->fgd_subcmd_para1,
 			.data_len = reply_msg->fgd_data_len,
 		};
 
-		/* Kernel-command notifications do not exist on A.40. */
-		if (reply_msg->fgd_subcmd)
+		/* A.40 handles kernel subcommands 1 through 4. */
+		if (notify.subcmd > FG_KERNEL_CMD_UISOC_UPDATE_TYPE)
 			return;
 		fg_send_packet(pid, seq, &notify, sizeof(notify),
 			       reply_msg->fgd_data, notify.data_len);
@@ -1560,14 +1562,16 @@ static void a40_fg_receive(struct sk_buff *skb, struct nlmsghdr *nlh)
 		bm_notice("[A.40 FG] daemon registered on port %u\n", portid);
 		goto ack;
 	case 6:
-	case 44:
 		return;
 	default:
 		break;
 	}
 
-	if (portid != READ_ONCE(a40_fg_portid) ||
-	    old->cmd >= ARRAY_SIZE(a40_fg_commands) || !a40_fg_commands[old->cmd])
+	if (portid != READ_ONCE(a40_fg_portid))
+		return;
+	if (old->cmd == 44)	/* Obsolete resistance setter. */
+		goto ack;
+	if (old->cmd >= ARRAY_SIZE(a40_fg_commands) || !a40_fg_commands[old->cmd])
 		return;
 
 	cmd = a40_fg_commands[old->cmd] - 1;
