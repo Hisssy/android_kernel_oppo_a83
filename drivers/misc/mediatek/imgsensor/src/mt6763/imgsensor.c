@@ -697,6 +697,29 @@ static void cam_temperature_report_wq_routine(struct work_struct *data)
 }
 #endif
 
+static int imgsensor_copy_info2_to_user(ACDK_SENSOR_INFO2_STRUCT __user *dst,
+	const ACDK_SENSOR_INFO2_STRUCT *info)
+{
+#if defined(CONFIG_MTK_IMGSENSOR_A83) && defined(CONFIG_COMPAT)
+	/* A.40 omits the generic grab coordinates from the scenario info. */
+	if (is_compat_task()) {
+		const size_t legacy_size = 204;
+		const size_t prefix = offsetof(ACDK_SENSOR_INFO2_STRUCT, SensorGrabStartX);
+		const size_t scenario = offsetof(ACDK_SENSOR_INFO2_STRUCT, SensorGrabStartX_PRV);
+
+		BUILD_BUG_ON(offsetof(ACDK_SENSOR_INFO2_STRUCT, AEISPGainDelayFrame) -
+			     (scenario - prefix) != 0x89);
+		BUILD_BUG_ON(scenario + legacy_size - prefix > sizeof(*info));
+		if (copy_to_user(dst, info, prefix) ||
+		    copy_to_user((u8 __user *)dst + prefix, (const u8 *)info + scenario,
+				 legacy_size - prefix))
+			return -EFAULT;
+		return 0;
+	}
+#endif
+	return copy_to_user(dst, info, sizeof(*info)) ? -EFAULT : 0;
+}
+
 inline static int adopt_CAMERA_HW_GetInfo2(void *pBuf)
 {
 	int ret = 0;
@@ -744,7 +767,7 @@ inline static int adopt_CAMERA_HW_GetInfo2(void *pBuf)
 	pConfig4 = kmalloc(sizeof(MSDK_SENSOR_CONFIG_STRUCT), GFP_KERNEL);
 	psensorResolution = kmalloc(sizeof(MSDK_SENSOR_RESOLUTION_INFO_STRUCT), GFP_KERNEL);
 
-	pSensorInfo = kmalloc(sizeof(ACDK_SENSOR_INFO2_STRUCT), GFP_KERNEL);
+	pSensorInfo = kzalloc(sizeof(*pSensorInfo), GFP_KERNEL);
 
 	if (pInfo    == NULL ||
 	    pConfig  == NULL ||
@@ -874,7 +897,8 @@ inline static int adopt_CAMERA_HW_GetInfo2(void *pBuf)
 	pSensorInfo->SensorGrabStartX_CST5                    = pInfo4->SensorGrabStartX;
 	pSensorInfo->SensorGrabStartY_CST5                    = pInfo4->SensorGrabStartY;
 
-	if (copy_to_user((void __user *)(pSensorGetInfo->pInfo), (void *)(pSensorInfo), sizeof(ACDK_SENSOR_INFO2_STRUCT))) {
+	if (imgsensor_copy_info2_to_user((ACDK_SENSOR_INFO2_STRUCT __user *)pSensorGetInfo->pInfo,
+				       pSensorInfo)) {
 		PK_DBG("[CAMERA_HW][info] ioctl copy to user failed\n");
 
 		ret = -EFAULT;
