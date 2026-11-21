@@ -18,6 +18,9 @@
  *                    E X T E R N A L   R E F E R E N C E S
  ********************************************************************************
  */
+#include <linux/fs.h>
+#include <linux/of.h>
+
 #include "gl_os.h"
 #include "wlan_lib.h"
 #include "gl_wext.h"
@@ -41,6 +44,7 @@
 /* #define MAX_IOREQ_NUM   10 */
 
 BOOLEAN fgIsUnderSuspend;
+static DEFINE_MUTEX(wlan_nvram_lock);
 BOOLEAN fgNvramAvailable;
 UINT_8 g_aucNvram[CFG_FILE_WIFI_REC_SIZE];
 
@@ -638,6 +642,54 @@ static UINT_16 wlanSelectQueue(struct net_device *dev, struct sk_buff *skb,
 	return au16Wlan1dToQueueIdx[skb->priority];
 }
 
+/* The A.40 loader predates the userspace NVRAM upload interface. */
+static void wlanLoadA83Nvram(void)
+{
+	const char *path = "/data/nvram/APCFG/APRDEB/WIFI";
+	struct file *file;
+	loff_t size;
+	char *record;
+	int len;
+
+	if (!of_machine_is_compatible("oppo,a83"))
+		return;
+
+	mutex_lock(&wlan_nvram_lock);
+	if (fgNvramAvailable)
+		goto unlock;
+
+	file = filp_open(path, O_RDONLY, 0);
+	if (IS_ERR(file)) {
+		pr_warn("wlan: A83 NVRAM open failed: %ld\n", PTR_ERR(file));
+		goto unlock;
+	}
+
+	/* The factory file can carry a two-byte trailer after the record. */
+	size = i_size_read(file_inode(file));
+	if (size != sizeof(g_aucNvram) && size != sizeof(g_aucNvram) + 2) {
+		pr_warn("wlan: unexpected A83 NVRAM size %lld\n", (long long)size);
+		goto close;
+	}
+	record = kmalloc(sizeof(g_aucNvram), GFP_KERNEL);
+	if (!record)
+		goto close;
+
+	len = kernel_read(file, 0, record, sizeof(g_aucNvram));
+	if (len == sizeof(g_aucNvram)) {
+		memcpy(g_aucNvram, record, sizeof(g_aucNvram));
+		fgNvramAvailable = TRUE;
+		pr_info("wlan: loaded A83 factory NVRAM (%d bytes)\n", len);
+	} else {
+		pr_warn("wlan: A83 NVRAM read failed: %d\n", len);
+	}
+	kfree(record);
+
+close:
+	filp_close(file, NULL);
+unlock:
+	mutex_unlock(&wlan_nvram_lock);
+}
+
 /*----------------------------------------------------------------------------*/
 /*!
 * \brief Load NVRAM data and translate it into REG_INFO_T
@@ -660,6 +712,7 @@ static void glLoadNvram(IN P_GLUE_INFO_T prGlueInfo, OUT P_REG_INFO_T prRegInfo)
 	if ((!prGlueInfo) || (!prRegInfo))
 		return;
 
+	wlanLoadA83Nvram();
 	DBGLOG(INIT, INFO, "fgNvramAvailable = %u\n", fgNvramAvailable);
 	prGlueInfo->fgNvramAvailable = fgNvramAvailable;
 	if (!prGlueInfo->fgNvramAvailable) {
@@ -1131,13 +1184,16 @@ static UINT_8 wlanNvramBufHandler(PVOID ctx, const CHAR *buf, UINT_16 length)
 	if (buf == NULL || length <= 0 || length > sizeof(g_aucNvram))
 		return -EFAULT;
 
+	mutex_lock(&wlan_nvram_lock);
 	if (copy_from_user(g_aucNvram, buf, length)) {
 		DBGLOG(INIT, ERROR, "copy nvram fail\n");
 		fgNvramAvailable = FALSE;
+		mutex_unlock(&wlan_nvram_lock);
 		return -EINVAL;
 	}
 
 	fgNvramAvailable = TRUE;
+	mutex_unlock(&wlan_nvram_lock);
 	return 0;
 }
 
