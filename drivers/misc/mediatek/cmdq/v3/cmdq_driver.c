@@ -618,6 +618,35 @@ struct cmdq_a40_dts {
 	u32 mdp_mutex_base;
 };
 
+/* A.40 event indexes mapped to the MT6763 GCE hardware tokens. */
+static const struct {
+	u16 index;
+	u16 token;
+} a83_cmdq_a40_events[] = {
+	{ 0, 2 }, { 2, 4 }, { 3, 5 }, { 5, 6 }, { 8, 8 },
+	{ 10, 7 }, { 15, 9 }, { 17, 10 }, { 18, 11 }, { 19, 0 },
+	{ 20, 1 }, { 22, 12 }, { 25, 13 }, { 28, 14 }, { 31, 15 },
+	{ 34, 16 }, { 37, 17 }, { 40, 18 }, { 52, 25 }, { 54, 27 },
+	{ 55, 28 }, { 57, 29 }, { 60, 31 }, { 63, 30 }, { 67, 30 },
+	{ 73, 32 }, { 75, 33 }, { 76, 34 }, { 77, 23 }, { 78, 24 },
+	{ 80, 35 }, { 83, 36 }, { 86, 37 }, { 89, 38 }, { 92, 39 },
+	{ 95, 40 }, { 102, 41 }, { 104, 42 }, { 113, 130 }, { 114, 131 },
+	{ 115, 132 }, { 116, 133 }, { 117, 134 }, { 118, 135 }, { 119, 136 },
+	{ 120, 137 }, { 121, 138 }, { 122, 139 }, { 123, 140 }, { 124, 141 },
+	{ 129, 142 }, { 130, 143 }, { 132, 144 }, { 133, 144 }, { 137, 19 },
+	{ 149, 145 }, { 150, 146 }, { 153, 150 }, { 155, 152 }, { 157, 151 },
+	{ 158, 154 }, { 216, 257 }, { 217, 258 }, { 218, 259 }, { 219, 260 },
+	{ 220, 261 }, { 221, 262 }, { 222, 263 }, { 223, 264 }, { 224, 265 },
+	{ 225, 266 }, { 226, 267 }, { 227, 268 }, { 228, 269 }, { 229, 270 },
+	{ 230, 271 }, { 236, 272 }, { 237, 273 }, { 238, 274 }, { 239, 275 },
+	{ 240, 276 }, { 241, 277 }, { 244, 289 }, { 245, 290 }, { 248, 291 },
+	{ 249, 292 }, { 250, 293 }, { 251, 321 }, { 252, 322 }, { 253, 323 },
+	{ 254, 324 }, { 255, 325 }, { 256, 326 }, { 257, 327 }, { 258, 328 },
+	{ 259, 329 }, { 260, 330 }, { 261, 331 }, { 262, 332 }, { 263, 333 },
+	{ 264, 334 }, { 273, 155 }, { 275, 156 }, { 276, 157 }, { 291, 20 },
+	{ 292, 898 },
+};
+
 #define CMDQ_A40_EXEC_COMMAND _IOW(CMDQ_IOCTL_MAGIC_NUMBER, 3, struct cmdq_a40_command)
 #define CMDQ_A40_ASYNC_JOB_EXEC _IOW(CMDQ_IOCTL_MAGIC_NUMBER, 5, struct cmdq_a40_job)
 #define CMDQ_A40_QUERY_DTS _IOW(CMDQ_IOCTL_MAGIC_NUMBER, 11, struct cmdq_a40_dts)
@@ -653,18 +682,26 @@ static int cmdq_read_a40_command(struct cmdqCommandStruct *command,
 static int cmdq_copy_a40_dts(struct cmdq_a40_dts __user *user)
 {
 	const struct cmdqDTSDataStruct *dts = cmdq_core_get_whole_DTS_Data();
+	struct cmdq_a40_dts *legacy;
+	unsigned int i;
+	int ret;
 
 	BUILD_BUG_ON(CMDQ_A40_QUERY_DTS != 0x570c780b);
-	BUILD_BUG_ON(sizeof(user->eventTable) > sizeof(dts->eventTable));
-	BUILD_BUG_ON(sizeof(user->subsys) > sizeof(dts->subsys));
+	BUILD_BUG_ON(sizeof(legacy->subsys) > sizeof(dts->subsys));
 
-	if (copy_to_user(user->eventTable, dts->eventTable,
-			 sizeof(user->eventTable)) ||
-	    copy_to_user(user->subsys, dts->subsys, sizeof(user->subsys)) ||
-	    put_user(dts->MDPBaseAddress[CMDQ_MDP_PA_BASE_MM_MUTEX],
-		     &user->mdp_mutex_base))
-		return -EFAULT;
-	return 0;
+	legacy = kzalloc(sizeof(*legacy), GFP_KERNEL);
+	if (!legacy)
+		return -ENOMEM;
+	for (i = 0; i < ARRAY_SIZE(legacy->eventTable); i++)
+		legacy->eventTable[i] = i < 401 ? -2 - (s32)i : i;
+	for (i = 0; i < ARRAY_SIZE(a83_cmdq_a40_events); i++)
+		legacy->eventTable[a83_cmdq_a40_events[i].index] =
+			a83_cmdq_a40_events[i].token;
+	memcpy(legacy->subsys, dts->subsys, sizeof(legacy->subsys));
+	legacy->mdp_mutex_base = dts->MDPBaseAddress[CMDQ_MDP_PA_BASE_MM_MUTEX];
+	ret = copy_to_user(user, legacy, sizeof(*legacy)) ? -EFAULT : 0;
+	kfree(legacy);
+	return ret;
 }
 
 static long cmdq_ioctl(struct file *pFile, unsigned int code, unsigned long param)
