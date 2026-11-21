@@ -37,7 +37,10 @@ endif
 ###############################################################################
 
 MODULE_NAME := bt_drv
-obj-m += $(MODULE_NAME).o
+obj-$(CONFIG_MTK_COMBO_BT) += $(MODULE_NAME).o
+ifeq ($(CONFIG_MTK_COMBO_BT),y)
+    ccflags-y += -D MTK_WCN_REMOVE_KERNEL_MODULE
+endif
 
 ccflags-y += -D CREATE_NODE_DYNAMIC=1
 
