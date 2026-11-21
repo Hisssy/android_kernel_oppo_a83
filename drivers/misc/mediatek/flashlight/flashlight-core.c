@@ -27,6 +27,7 @@
 #include <linux/uaccess.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
+#include <linux/proc_fs.h>
 #include <linux/list.h>
 #include <linux/errno.h>
 #include <linux/slab.h>
@@ -1005,6 +1006,24 @@ static ssize_t flashlight_write(struct file *file, const char __user *buf,
 	return err ? err : count;
 }
 
+/* The ColorOS status tile reads one ASCII digit from this proc node. */
+static struct proc_dir_entry *a83_flashlight_proc;
+
+static ssize_t a83_flashlight_read(struct file *file, char __user *buf,
+				   size_t count, loff_t *offset)
+{
+	char state = READ_ONCE(flashlight_state) ? '1' : '0';
+
+	return simple_read_from_buffer(buf, count, offset, &state, sizeof(state));
+}
+
+static const struct file_operations a83_flashlight_proc_fops = {
+	.owner = THIS_MODULE,
+	.read = a83_flashlight_read,
+	.write = flashlight_write,
+	.llseek = default_llseek,
+};
+
 static const struct file_operations flashlight_fops = {
 	.owner = THIS_MODULE,
 	.unlocked_ioctl = flashlight_ioctl,
@@ -1924,6 +1943,15 @@ static int flashlight_probe(struct platform_device *dev)
 	/*zhengjiang.zhu@prize.Camera.Driver  2018/11/13  end for flashlight node:flashlight_torch*/
 	/* init flashlight */
 	fl_init();
+	if (of_machine_is_compatible("oppo,a83")) {
+		a83_flashlight_proc = proc_create("qcom_flash", 0644, NULL,
+						   &a83_flashlight_proc_fops);
+		if (a83_flashlight_proc)
+			proc_set_user(a83_flashlight_proc, KUIDT_INIT(1000), GLOBAL_ROOT_GID);
+		else
+			dev_err(&dev->dev, "Failed to create ColorOS torch control\n");
+	}
+
 
 	pr_debug("Probe done\n");
 
@@ -1960,6 +1988,8 @@ err_allocate_chrdev:
 
 static int flashlight_remove(struct platform_device *dev)
 {
+	proc_remove(a83_flashlight_proc);
+	a83_flashlight_proc = NULL;
 	fl_uninit();
 
 	/* remove device file */
