@@ -162,8 +162,8 @@ static void __user *compat_ion_mm_payload(struct compat_ion_mm_data __user *data
 
 	if (of_machine_is_compatible("oppo,a83")) {
 		get_task_comm(comm, current->group_leader);
-		/* A.40 Camera HAL places its union immediately after the command. */
-		if (!strcmp(comm, "cameraserver"))
+		/* The A.40 camera and its gralloc use the unpadded union. */
+		if (!strcmp(comm, "cameraserver") || !strcmp(comm, "com.oppo.camera"))
 			return (char __user *)data + sizeof(data->mm_cmd);
 	}
 
