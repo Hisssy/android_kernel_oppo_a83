@@ -162,8 +162,9 @@ static void __user *compat_ion_mm_payload(struct compat_ion_mm_data __user *data
 
 	if (of_machine_is_compatible("oppo,a83")) {
 		get_task_comm(comm, current->group_leader);
-		/* The A.40 camera and its gralloc use the unpadded union. */
-		if (!strcmp(comm, "cameraserver") || !strcmp(comm, "com.oppo.camera"))
+		/* A.40 camera, gralloc and codec clients use the unpadded union. */
+		if (!strcmp(comm, "cameraserver") || !strcmp(comm, "com.oppo.camera") ||
+		    !strcmp(comm, "mediaserver"))
 			return (char __user *)data + sizeof(data->mm_cmd);
 	}
 
