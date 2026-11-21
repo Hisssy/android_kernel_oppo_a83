@@ -25,6 +25,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm.h>
 #include <linux/proc_fs.h>
+#include <linux/of.h>
 #include <linux/seq_file.h>
 #include <linux/fs.h>
 #include <linux/cdev.h>
@@ -585,6 +586,87 @@ static void cmdq_release_task_property(void **prop_addr, u32 *prop_size)
 	*prop_size = 0;
 }
 
+/* A.40 uses this ABI on /proc/mtk_cmdq. Its command envelope differs
+ * from the v3 character device, while the register arrays are shared.
+ */
+struct cmdq_a40_command {
+	u32 scenario;
+	u32 priority;
+	u64 engineFlag;
+	u64 pVABase;
+	u32 blockSize;
+	struct cmdqReadRegStruct regRequest;
+	struct cmdqRegValueStruct regValue;
+	struct cmdqReadAddressStruct readAddress;
+	u8 is_secure;
+	u8 secure_fields[0x63];
+	u32 debugRegDump;
+	u64 reserved_private;
+	struct cmdqProfileMarkerStruct profileMarker;
+	u64 userDebugStr;
+	u32 userDebugStrLen;
+};
+
+struct cmdq_a40_job {
+	struct cmdq_a40_command command;
+	u64 hJob;
+};
+
+struct cmdq_a40_dts {
+	s32 eventTable[0x3ff];
+	struct SubsysStruct subsys[41];
+	u32 mdp_mutex_base;
+};
+
+#define CMDQ_A40_EXEC_COMMAND _IOW(CMDQ_IOCTL_MAGIC_NUMBER, 3, struct cmdq_a40_command)
+#define CMDQ_A40_ASYNC_JOB_EXEC _IOW(CMDQ_IOCTL_MAGIC_NUMBER, 5, struct cmdq_a40_job)
+#define CMDQ_A40_QUERY_DTS _IOW(CMDQ_IOCTL_MAGIC_NUMBER, 11, struct cmdq_a40_dts)
+
+static struct proc_dir_entry *cmdq_a40_proc;
+
+static int cmdq_read_a40_command(struct cmdqCommandStruct *command,
+				const void __user *user)
+{
+	struct cmdq_a40_command old;
+
+	BUILD_BUG_ON(CMDQ_A40_EXEC_COMMAND != 0x41107803);
+	BUILD_BUG_ON(CMDQ_A40_ASYNC_JOB_EXEC != 0x41187805);
+	BUILD_BUG_ON(offsetof(struct cmdq_a40_command, is_secure) !=
+		     offsetof(struct cmdqCommandStruct, secData));
+	BUILD_BUG_ON(offsetof(struct cmdq_a40_command, debugRegDump) != 0xbc);
+	BUILD_BUG_ON(offsetof(struct cmdq_a40_command, userDebugStr) != 0x100);
+
+	if (copy_from_user(&old, user, sizeof(old)))
+		return -EFAULT;
+	if (old.is_secure)
+		return -EOPNOTSUPP;
+
+	memset(command, 0, sizeof(*command));
+	memcpy(command, &old, offsetof(struct cmdq_a40_command, is_secure));
+	command->debugRegDump = old.debugRegDump;
+	command->profileMarker = old.profileMarker;
+	command->userDebugStr = old.userDebugStr;
+	command->userDebugStrLen = old.userDebugStrLen;
+	return 0;
+}
+
+static int cmdq_copy_a40_dts(struct cmdq_a40_dts __user *user)
+{
+	const struct cmdqDTSDataStruct *dts = cmdq_core_get_whole_DTS_Data();
+
+	BUILD_BUG_ON(CMDQ_A40_QUERY_DTS != 0x570c780b);
+	BUILD_BUG_ON(sizeof(user->eventTable) > sizeof(dts->eventTable));
+	BUILD_BUG_ON(sizeof(user->subsys) > sizeof(dts->subsys));
+
+	if (copy_to_user(user->eventTable, dts->eventTable,
+			 sizeof(user->eventTable)) ||
+	    copy_to_user(user->subsys, dts->subsys, sizeof(user->subsys)) ||
+	    put_user(dts->MDPBaseAddress[CMDQ_MDP_PA_BASE_MM_MUTEX],
+		     &user->mdp_mutex_base))
+		return -EFAULT;
+	return 0;
+}
+
 static long cmdq_ioctl(struct file *pFile, unsigned int code, unsigned long param)
 {
 	struct cmdqCommandStruct command;
@@ -603,8 +685,15 @@ static long cmdq_ioctl(struct file *pFile, unsigned int code, unsigned long para
 		};
 
 	switch (code) {
+	case CMDQ_A40_EXEC_COMMAND:
 	case CMDQ_IOCTL_EXEC_COMMAND:
-		if (copy_from_user(&command, (void *)param, sizeof(struct cmdqCommandStruct))) {
+		if (code == CMDQ_A40_EXEC_COMMAND) {
+			if (!cmdq_a40_proc)
+				return -ENOIOCTLCMD;
+			status = cmdq_read_a40_command(&command, (void __user *)param);
+			if (status)
+				return status;
+		} else if (copy_from_user(&command, (void *)param, sizeof(struct cmdqCommandStruct))) {
 			CMDQ_ERR("copy from user failed.\n");
 			return -EFAULT;
 		}
@@ -658,8 +747,15 @@ static long cmdq_ioctl(struct file *pFile, unsigned int code, unsigned long para
 			return -EFAULT;
 		}
 		break;
+	case CMDQ_A40_ASYNC_JOB_EXEC:
 	case CMDQ_IOCTL_ASYNC_JOB_EXEC:
-		if (copy_from_user(&job, (void *)param, sizeof(struct cmdqJobStruct))) {
+		if (code == CMDQ_A40_ASYNC_JOB_EXEC) {
+			if (!cmdq_a40_proc)
+				return -ENOIOCTLCMD;
+			status = cmdq_read_a40_command(&job.command, (void __user *)param);
+			if (status)
+				return status;
+		} else if (copy_from_user(&job, (void *)param, sizeof(struct cmdqJobStruct))) {
 			CMDQ_ERR("copy from user fail.\n");
 			return -EFAULT;
 		}
@@ -741,6 +837,9 @@ static long cmdq_ioctl(struct file *pFile, unsigned int code, unsigned long para
 						&job.command.prop_size);
 		if (status >= 0) {
 			job.hJob = (unsigned long)pTask;
+			if (code == CMDQ_A40_ASYNC_JOB_EXEC)
+				return put_user(job.hJob,
+						&((struct cmdq_a40_job __user *)param)->hJob);
 			if (copy_to_user((void *)param, (void *)&job, sizeof(struct cmdqJobStruct))) {
 				CMDQ_ERR("CMDQ_IOCTL_ASYNC_JOB_EXEC copy_to_user failed\n");
 				return -EFAULT;
@@ -929,6 +1028,10 @@ static long cmdq_ioctl(struct file *pFile, unsigned int code, unsigned long para
 			}
 		} while (0);
 		break;
+	case CMDQ_A40_QUERY_DTS:
+		if (!cmdq_a40_proc)
+			return -ENOIOCTLCMD;
+		return cmdq_copy_a40_dts((void __user *)param);
 	case CMDQ_IOCTL_QUERY_DTS:
 		do {
 			struct cmdqDTSDataStruct *pDtsData;
@@ -965,6 +1068,9 @@ static long cmdq_ioctl_compat(struct file *pFile, unsigned int code, unsigned lo
 {
 	switch (code) {
 	case CMDQ_IOCTL_QUERY_USAGE:
+	case CMDQ_A40_EXEC_COMMAND:
+	case CMDQ_A40_ASYNC_JOB_EXEC:
+	case CMDQ_A40_QUERY_DTS:
 	case CMDQ_IOCTL_EXEC_COMMAND:
 	case CMDQ_IOCTL_ASYNC_JOB_EXEC:
 	case CMDQ_IOCTL_ASYNC_JOB_WAIT_AND_CLOSE:
@@ -1148,6 +1254,11 @@ static int cmdq_probe(struct platform_device *pDevice)
 
 	/* proc debug access point */
 	cmdq_create_debug_entries();
+	if (of_machine_is_compatible("oppo,a83")) {
+		cmdq_a40_proc = proc_create(CMDQ_DRIVER_DEVICE_NAME, 0644, NULL, &cmdqOP);
+		if (!cmdq_a40_proc)
+			CMDQ_ERR("Failed to create A.40 CMDQ endpoint\n");
+	}
 
 	/* device attributes for debugging */
 	device_create_file(&pDevice->dev, &dev_attr_error);
@@ -1165,6 +1276,8 @@ static int cmdq_probe(struct platform_device *pDevice)
 
 static int cmdq_remove(struct platform_device *pDevice)
 {
+	proc_remove(cmdq_a40_proc);
+	cmdq_a40_proc = NULL;
 	disable_irq(cmdq_dev_get_irq_id());
 
 	device_remove_file(&pDevice->dev, &dev_attr_error);
