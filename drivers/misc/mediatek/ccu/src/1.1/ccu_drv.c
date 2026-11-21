@@ -839,6 +839,25 @@ static long ccu_ioctl(struct file *flip, unsigned int cmd, unsigned long arg)
 			break;
 	}
 
+#ifdef CONFIG_MTK_IMGSENSOR_A83
+	case CCU_IOCTL_GET_PLATFORM_INFO:
+		{
+			/* ColorOS encodes an int in the ioctl, but reads 16 u32s. */
+			const u32 info[] = {
+				ccu_hw_base, CCU_HW_OFFSET,
+				CCU_PMEM_BASE, CCU_PMEM_SIZE,
+				CCU_DMEM_BASE, CCU_DMEM_SIZE, CCU_DMEM_OFFSET,
+				CCU_LOG_BASE, CCU_LOG_SIZE, CCU_HW_DUMP_SIZE,
+				CCU_CAMSYS_BASE, CCU_CAMSYS_SIZE,
+				CCU_N3D_A_BASE, CCU_N3D_A_SIZE,
+				CCU_SENSOR_PM_SIZE, CCU_SENSOR_DM_SIZE,
+			};
+
+			if (copy_to_user((void __user *)arg, info, sizeof(info)))
+				ret = -EFAULT;
+			break;
+		}
+#endif
 	case CCU_READ_REGISTER:
 		{
 			int regToRead = (int)arg;
