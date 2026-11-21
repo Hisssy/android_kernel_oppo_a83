@@ -598,10 +598,13 @@ void mtk_qmu_enable(struct musb *musb, u8 ep_num, u8 isRx)
 		MGC_WriteQMU32(base, MGC_O_QMU_QCR3, QCR | DQMU_RX_ZLP(ep_num));
 #endif
 
-#ifdef CFG_RX_COZ_EN
-		QCR = MGC_ReadQMU32(base, MGC_O_QMU_QCR3);
-		MGC_WriteQMU32(base, MGC_O_QMU_QCR3, QCR | DQMU_RX_COZ(ep_num));
-#endif
+		if (!musb->is_host &&
+		    musb->endpoints[ep_num].ep_out.type == USB_ENDPOINT_XFER_BULK) {
+			/* Retire the queued receive descriptor on a zero-length packet. */
+			QCR = MGC_ReadQMU32(base, MGC_O_QMU_QCR3);
+			QCR &= ~DQMU_RX_ZLP(ep_num);
+			MGC_WriteQMU32(base, MGC_O_QMU_QCR3, QCR | DQMU_RX_COZ(ep_num));
+		}
 
 		MGC_WriteQIRQ32(base, MGC_O_QIRQ_QIMCR,
 				DQMU_M_RX_DONE(ep_num) | DQMU_M_RQ_EMPTY | DQMU_M_RXQ_ERR |
@@ -742,7 +745,8 @@ static void mtk_qmu_disable(u8 ep_num, u8 isRx)
 		QCR = MGC_ReadQMU32(base, MGC_O_QMU_QCR0);
 		MGC_WriteQMU32(base, MGC_O_QMU_QCR0, QCR & (~(DQMU_RQCS_EN(ep_num))));
 		QCR = MGC_ReadQMU32(base, MGC_O_QMU_QCR3);
-		MGC_WriteQMU32(base, MGC_O_QMU_QCR3, QCR & (~(DQMU_RX_ZLP(ep_num))));
+		MGC_WriteQMU32(base, MGC_O_QMU_QCR3,
+			       QCR & ~(DQMU_RX_ZLP(ep_num) | DQMU_RX_COZ(ep_num)));
 
 		MGC_WriteQIRQ32(base, MGC_O_QIRQ_QIMSR, DQMU_M_RX_DONE(ep_num));
 		MGC_WriteQIRQ32(base, MGC_O_QIRQ_REPEMPMSR, DQMU_M_RX_EMPTY(ep_num));
