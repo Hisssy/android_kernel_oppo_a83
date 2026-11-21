@@ -924,9 +924,91 @@ static int flashlight_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
+/* The A.40 torch client writes ASCII states to /dev/flashlight. */
+static int a83_flashlight_torch(bool enable)
+{
+	struct flashlight_dev *fdev;
+	struct flashlight_dev_arg dev_arg;
+	int err = 0;
+
+	mutex_lock(&fl_mutex);
+	if (enable == !!flashlight_state)
+		goto unlock;
+
+	fdev = flashlight_find_dev_by_full_index(0, 0, 0);
+	if (!fdev || !fdev->ops) {
+		err = -ENODEV;
+		goto unlock;
+	}
+	if (!enable) {
+		err = fl_enable(fdev, 0);
+		if (!err) {
+			flashlight_state = 0;
+			err = fdev->ops->flashlight_set_driver(0);
+		}
+		goto unlock;
+	}
+
+	err = fdev->ops->flashlight_set_driver(1);
+	if (err)
+		goto unlock;
+	dev_arg.channel = fdev->dev_id.channel;
+	dev_arg.arg = 0;
+	err = fl_set_level(fdev, 0);
+	if (!err)
+		err = fdev->ops->flashlight_ioctl(FLASH_IOC_SET_TIME_OUT_TIME_MS,
+						(unsigned long)&dev_arg);
+	if (!err)
+		err = fl_enable(fdev, 1);
+	/* The camera's next strobe defaults to a finite software timeout. */
+	dev_arg.arg = 500;
+	fdev->ops->flashlight_ioctl(FLASH_IOC_SET_TIME_OUT_TIME_MS,
+				  (unsigned long)&dev_arg);
+	if (!err && fdev->enable)
+		flashlight_state = 1;
+	else {
+		fdev->ops->flashlight_set_driver(0);
+		if (!err)
+			err = -EAGAIN;
+	}
+
+unlock:
+	mutex_unlock(&fl_mutex);
+	return err;
+}
+
+static ssize_t flashlight_write(struct file *file, const char __user *buf,
+				size_t count, loff_t *offset)
+{
+	char state;
+	int err = 0;
+
+	if (!of_machine_is_compatible("oppo,a83"))
+		return -EINVAL;
+	if (!count)
+		return 0;
+	if (get_user(state, buf))
+		return -EFAULT;
+
+	switch (state) {
+	case '0':
+	case '1':
+	case '5': /* Camera opening releases the standalone torch. */
+		err = a83_flashlight_torch(state == '1');
+		break;
+	case '6':
+	case '7':
+		break;
+	default:
+		return -EINVAL;
+	}
+	return err ? err : count;
+}
+
 static const struct file_operations flashlight_fops = {
 	.owner = THIS_MODULE,
 	.unlocked_ioctl = flashlight_ioctl,
+	.write = flashlight_write,
 	.open = flashlight_open,
 	.release = flashlight_release,
 #ifdef CONFIG_COMPAT
@@ -1569,6 +1651,15 @@ static ssize_t flashlight_torch_store(struct device *dev,
 	struct flashlight_dev_arg fl_dev_arg;
 	int type, ct, part,part_id;
 	int ret;
+	if (of_machine_is_compatible("oppo,a83")) {
+		bool enable;
+
+		ret = kstrtobool(buf, &enable);
+		if (ret)
+			return ret;
+		ret = a83_flashlight_torch(enable);
+		return ret ? ret : size;
+	}
 	flashlight_state = *buf - '0';
 	pr_debug("flashlight_torch_store entry  flashlight_state=%d\n",flashlight_state);
 

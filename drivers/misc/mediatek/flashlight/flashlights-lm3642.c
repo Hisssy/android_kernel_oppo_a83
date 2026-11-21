@@ -69,6 +69,7 @@ static struct work_struct lm3642_work;
 /* lm3642 revision */
 static int is_lm3642lt;
 static bool a83_flash;
+static int a83_probe_status;
 
 /* define usage count */
 static int use_count;
@@ -524,6 +525,7 @@ static int lm3642_i2c_probe(struct i2c_client *client, const struct i2c_device_i
 		usleep_range(1000, 2000);
 		err = lm3642_read_reg(client, LM3642_REG_SILICON_REVISION);
 		if (err != 0) {
+			a83_probe_status = err < 0 ? err : -ENODEV;
 			dev_err(&client->dev, "unexpected LM3642 revision %d\n", err);
 			lm3642_i2c_client = NULL;
 			i2c_set_clientdata(client, NULL);
@@ -599,11 +601,12 @@ static int lm3642_probe(struct platform_device *pdev)
 	pr_debug("Probe start.\n");
 
 	a83_flash = of_machine_is_compatible("oppo,a83");
+	a83_probe_status = -EPROBE_DEFER;
 	err = i2c_add_driver(&lm3642_i2c_driver);
 	if (err)
 		return err;
 	if (!lm3642_i2c_client) {
-		err = -ENODEV;
+		err = a83_flash ? a83_probe_status : -ENODEV;
 		goto err_free;
 	}
 
