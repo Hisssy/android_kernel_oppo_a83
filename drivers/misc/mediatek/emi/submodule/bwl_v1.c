@@ -111,7 +111,7 @@ int bwl_ctrl(unsigned int scn, unsigned int op)
 
 	down(&bwl_sem);
 #ifdef DECS_ON_SSPM
-	if (init_status) {
+	if (LAST_EMI_BASE && init_status) {
 		if (acquire_bwl_ctrl(LAST_EMI_BASE)) {
 			up(&bwl_sem);
 			return -1;
@@ -144,7 +144,7 @@ int bwl_ctrl(unsigned int scn, unsigned int op)
 	}
 
 #ifdef DECS_ON_SSPM
-	if (init_status)
+	if (LAST_EMI_BASE && init_status)
 		release_bwl_ctrl(LAST_EMI_BASE);
 	init_status = 1;
 #endif
@@ -243,6 +243,8 @@ void bwl_init(struct platform_driver *emi_ctrl)
 
 #ifdef DECS_ON_SSPM
 	LAST_EMI_BASE = get_dbg_info_base(0xE31C);
+	if (!LAST_EMI_BASE)
+		pr_info("[BWL] no DECS shared block, using AP scenario control\n");
 #endif
 
 	env = decode_bwl_env(get_dram_type(), get_ch_num(), get_rk_num());
