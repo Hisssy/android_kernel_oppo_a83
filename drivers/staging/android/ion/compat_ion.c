@@ -17,6 +17,7 @@
 #include <linux/compat.h>
 #include <linux/fs.h>
 #include <linux/of.h>
+#include <linux/sched.h>
 #include <linux/uaccess.h>
 
 #include "ion.h"
@@ -157,9 +158,14 @@ struct compat_ion_mm_data {
 
 static void __user *compat_ion_mm_payload(struct compat_ion_mm_data __user *data)
 {
-	/* A.40's 32-bit union follows the command without 64-bit padding. */
-	if (of_machine_is_compatible("oppo,a83"))
-		return (char __user *)data + sizeof(data->mm_cmd);
+	char comm[TASK_COMM_LEN];
+
+	if (of_machine_is_compatible("oppo,a83")) {
+		get_task_comm(comm, current->group_leader);
+		/* A.40 Camera HAL places its union immediately after the command. */
+		if (!strcmp(comm, "cameraserver"))
+			return (char __user *)data + sizeof(data->mm_cmd);
+	}
 
 	return &data->config_buffer_param;
 }
