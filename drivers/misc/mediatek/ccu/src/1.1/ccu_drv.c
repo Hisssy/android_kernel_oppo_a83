@@ -576,7 +576,12 @@ static long ccu_ioctl(struct file *flip, unsigned int cmd, unsigned long arg)
 
 	LOG_DBG("ccu_ioctl+, cmd:%d\n", cmd);
 
-	if ((cmd != CCU_IOCTL_SET_POWER) && (cmd != CCU_IOCTL_FLUSH_LOG)) {
+	/* A.40 queries sensor metadata before loading and powering CCU. */
+	if (IS_ENABLED(CONFIG_MTK_IMGSENSOR_A83) ?
+	    (cmd == CCU_IOCTL_ENQUE_COMMAND || cmd == CCU_IOCTL_DEQUE_COMMAND ||
+	     cmd == CCU_IOCTL_WAIT_IRQ || cmd == CCU_IOCTL_SEND_CMD ||
+	     cmd == CCU_READ_REGISTER) :
+	    (cmd != CCU_IOCTL_SET_POWER && cmd != CCU_IOCTL_FLUSH_LOG)) {
 		ret = ccu_query_power_status();
 		if (ret == 0) {
 			LOG_WARN("ccuk: ioctl without powered on\n");
