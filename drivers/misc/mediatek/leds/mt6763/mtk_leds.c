@@ -914,7 +914,11 @@ void mt_mt65xx_led_set(struct led_classdev *led_cdev, enum led_brightness level)
 								     MT_LED_INTERNAL_LEVEL_BIT_CNT)
 								    - 1) * level +
 								   127) / 255);
-				disp_aal_notify_backlight_changed((((1 <<
+				if (led_data->cust.mode == MT65XX_LED_MODE_CUST_LCM &&
+				    of_machine_is_compatible("oppo,a83"))
+					disp_aal_notify_backlight_changed(level);
+				else
+					disp_aal_notify_backlight_changed((((1 <<
 								     MT_LED_INTERNAL_LEVEL_BIT_CNT)
 								    - 1) * level +
 								   127) / 255);
