@@ -767,7 +767,6 @@ static int mtk_switch_charging_run(struct charger_manager *info)
 
 	do {
 		switch (swchgalg->state) {
-			chr_err("mtk_switch_charging_run2 [%d] %d\n", swchgalg->state, info->pd_type);
 		case CHR_CC:
 			ret = mtk_switch_chr_cc(info);
 			break;
