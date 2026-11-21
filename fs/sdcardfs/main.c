@@ -334,8 +334,11 @@ static int sdcardfs_read_super(struct vfsmount *mnt, struct super_block *sb,
 
 	/* set the lower superblock field of upper superblock */
 	lower_sb = lower_path.dentry->d_sb;
+	/* A.40 vold labels portable FAT volumes "fat" even when mounted as vfat. */
 	if (sb_info->options.a40_lower_fs[0] &&
-	    strcmp(sb_info->options.a40_lower_fs, lower_sb->s_type->name)) {
+	    strcmp(sb_info->options.a40_lower_fs, lower_sb->s_type->name) &&
+	    (strcmp(sb_info->options.a40_lower_fs, "fat") ||
+	     strcmp(lower_sb->s_type->name, "vfat"))) {
 		pr_err("sdcardfs: lower_fs does not match %s\n", lower_sb->s_type->name);
 		err = -EINVAL;
 		goto out_freesbi;
