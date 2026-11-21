@@ -1050,11 +1050,17 @@ static void mt_eint_timer_event_handler(unsigned long eint_num)
 
 	/* disable interrupt for core 0 and it will run on core 0 only */
 	local_irq_save(flags);
-	mt_eint_unmask(eint_num);
-	status = mt_eint_read_status(eint_num);
-	dbgmsg("EINT Module_IRQ - EINT_STA = 0x%x, in %s\n", status, __func__);
-	if (status)
+	if (mt_eint_chip->dual_edges[eint_num]) {
+		/* Rearm from the settled GPIO level while the line is masked. */
+		mt_eint_flip_edge(mt_eint_chip, eint_num);
 		generic_handle_irq(EINT_IRQ(eint_num));
+	} else {
+		mt_eint_unmask(eint_num);
+		status = mt_eint_read_status(eint_num);
+		dbgmsg("EINT Module_IRQ - EINT_STA = 0x%x, in %s\n", status, __func__);
+		if (status)
+			generic_handle_irq(EINT_IRQ(eint_num));
+	}
 
 	local_irq_restore(flags);
 }
@@ -1397,6 +1403,8 @@ static irqreturn_t mt_eint_demux(struct irq_desc *desc)
 				mt_eint_mask(index);
 				dbgmsg("got sw index %d\n", index);
 				mt_eint_set_timer_event(index);
+				/* Re-arming also clears status, so defer it to the timer. */
+				continue;
 			} else {
 				dbgmsg("got hw index %d\n", index);
 				t1 = sched_clock();
