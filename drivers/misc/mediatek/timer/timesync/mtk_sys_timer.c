@@ -282,6 +282,9 @@ u64 sys_timer_timesync_tick_to_sched_clock(u64 tick)
 
 void sys_timer_timesync_sync_base(unsigned int flag)
 {
+	if (!smp_load_acquire(&timesync_cxt.enabled))
+		return;
+
 	if (flag & SYS_TIMER_TIMESYNC_FLAG_ASYNC)
 		queue_work(sys_timer_workqueue, &(timesync_cxt.work));
 	else
@@ -425,9 +428,8 @@ static int sys_timer_timesync_init(struct platform_device *pdev)
 	pr_info("mult=%u, shift=%u, maxsec=%u\n",
 		timesync_cxt.mult, timesync_cxt.shift, TIMESYNC_MAX_SEC);
 
-	timesync_cxt.enabled = 1;
-
 	sys_timer_timesync_cfg_regular_sync();
+	smp_store_release(&timesync_cxt.enabled, 1);
 
 	/* add the 1st base */
 	sys_timer_timesync_sync_base(SYS_TIMER_TIMESYNC_FLAG_SYNC);
