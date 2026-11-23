@@ -164,7 +164,7 @@ static void __user *compat_ion_mm_payload(struct compat_ion_mm_data __user *data
 		get_task_comm(comm, current->group_leader);
 		/* A.40 camera, gralloc and codec clients use the unpadded union. */
 		if (!strcmp(comm, "cameraserver") || !strcmp(comm, "com.oppo.camera") ||
-		    !strcmp(comm, "mediaserver"))
+		    !strcmp(comm, "mediaserver") || !strcmp(comm, "vtservice"))
 			return (char __user *)data + sizeof(data->mm_cmd);
 	}
 
