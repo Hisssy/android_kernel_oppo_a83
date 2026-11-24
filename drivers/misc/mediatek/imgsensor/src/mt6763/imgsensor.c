@@ -697,12 +697,22 @@ static void cam_temperature_report_wq_routine(struct work_struct *data)
 }
 #endif
 
+#if defined(CONFIG_MTK_IMGSENSOR_A83) && defined(CONFIG_COMPAT)
+static bool a83_camera_legacy64;
+
+static int __init a83_camera_legacy64_setup(char *value)
+{
+	return kstrtobool(value, &a83_camera_legacy64) == 0;
+}
+__setup("a83_camera_legacy64=", a83_camera_legacy64_setup);
+#endif
+
 static int imgsensor_copy_info2_to_user(ACDK_SENSOR_INFO2_STRUCT __user *dst,
 	const ACDK_SENSOR_INFO2_STRUCT *info)
 {
 #if defined(CONFIG_MTK_IMGSENSOR_A83) && defined(CONFIG_COMPAT)
 	/* A.40 omits the generic grab coordinates from the scenario info. */
-	if (is_compat_task()) {
+	if (is_compat_task() || a83_camera_legacy64) {
 		const size_t legacy_size = 204;
 		const size_t prefix = offsetof(ACDK_SENSOR_INFO2_STRUCT, SensorGrabStartX);
 		const size_t scenario = offsetof(ACDK_SENSOR_INFO2_STRUCT, SensorGrabStartX_PRV);
