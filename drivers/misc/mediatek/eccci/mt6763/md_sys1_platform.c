@@ -1004,31 +1004,53 @@ int md_cd_power_off(struct ccci_modem *md, unsigned int timeout)
 	return ret;
 }
 
+static void cldma_dump_regs(int md_id, void __iomem *base,
+			    unsigned int first, unsigned int last)
+{
+	unsigned int reg = first;
+
+	if (!base)
+		return;
+
+	ccci_dump_write(md_id, CCCI_DUMP_MEM_DUMP, 0, "Base: %p\n", base + first);
+	/* CLDMA registers are 32-bit MMIO. A memory copy may use unaligned wide loads. */
+	while (reg <= last) {
+		u32 values[4] = {};
+		unsigned int offset = reg - first;
+		unsigned int i;
+
+		for (i = 0; i < ARRAY_SIZE(values) && reg <= last; i++, reg += 4)
+			values[i] = ccci_read32(base, reg);
+		ccci_dump_write(md_id, CCCI_DUMP_MEM_DUMP, 0, "%03X: %08X %08X %08X %08X\n",
+				offset, values[0], values[1], values[2], values[3]);
+	}
+}
+
 void cldma_dump_register(struct md_cd_ctrl *md_ctrl)
 {
 	if (md_cldma_misc_base)
 		CCCI_MEM_LOG_TAG(md_ctrl->md_id, TAG, "MD CLDMA IP busy = %x\n", ccci_read32(md_cldma_misc_base, 0));
 
 	CCCI_MEM_LOG_TAG(md_ctrl->md_id, TAG, "dump AP CLDMA Tx pdn register, active=%x\n", md_ctrl->txq_active);
-	ccci_util_mem_dump(md_ctrl->md_id, CCCI_DUMP_MEM_DUMP, md_ctrl->cldma_ap_pdn_base + CLDMA_AP_UL_START_ADDR_0,
-		      CLDMA_AP_UL_DEBUG_3 - CLDMA_AP_UL_START_ADDR_0 + 4);
+	cldma_dump_regs(md_ctrl->md_id, md_ctrl->cldma_ap_pdn_base,
+			CLDMA_AP_UL_START_ADDR_0, CLDMA_AP_UL_DEBUG_3);
 	CCCI_MEM_LOG_TAG(md_ctrl->md_id, TAG, "dump AP CLDMA Tx ao register, active=%x\n", md_ctrl->txq_active);
-	ccci_util_mem_dump(md_ctrl->md_id, CCCI_DUMP_MEM_DUMP, md_ctrl->cldma_ap_ao_base + CLDMA_AP_UL_START_ADDR_BK_0,
-		      CLDMA_AP_UL_CURRENT_ADDR_BK_4MSB - CLDMA_AP_UL_START_ADDR_BK_0 + 4);
+	cldma_dump_regs(md_ctrl->md_id, md_ctrl->cldma_ap_ao_base,
+			CLDMA_AP_UL_START_ADDR_BK_0, CLDMA_AP_UL_CURRENT_ADDR_BK_4MSB);
 
 	CCCI_MEM_LOG_TAG(md_ctrl->md_id, TAG, "dump AP CLDMA Rx pdn register, active=%x\n", md_ctrl->rxq_active);
-	ccci_util_mem_dump(md_ctrl->md_id, CCCI_DUMP_MEM_DUMP, md_ctrl->cldma_ap_pdn_base + CLDMA_AP_SO_ERROR,
-		      CLDMA_AP_DL_DEBUG_3 - CLDMA_AP_SO_ERROR + 4);
+	cldma_dump_regs(md_ctrl->md_id, md_ctrl->cldma_ap_pdn_base,
+			CLDMA_AP_SO_ERROR, CLDMA_AP_DL_DEBUG_3);
 	CCCI_MEM_LOG_TAG(md_ctrl->md_id, TAG, "dump AP CLDMA Rx ao register, active=%x\n", md_ctrl->rxq_active);
-	ccci_util_mem_dump(md_ctrl->md_id, CCCI_DUMP_MEM_DUMP, md_ctrl->cldma_ap_ao_base + CLDMA_AP_SO_CFG,
-		      CLDMA_AP_DL_MTU_SIZE - CLDMA_AP_SO_CFG + 4);
+	cldma_dump_regs(md_ctrl->md_id, md_ctrl->cldma_ap_ao_base,
+			CLDMA_AP_SO_CFG, CLDMA_AP_DL_MTU_SIZE);
 
 	CCCI_MEM_LOG_TAG(md_ctrl->md_id, TAG, "dump AP CLDMA MISC pdn register\n");
-	ccci_util_mem_dump(md_ctrl->md_id, CCCI_DUMP_MEM_DUMP, md_ctrl->cldma_ap_pdn_base + CLDMA_AP_L2TISAR0,
-		      CLDMA_AP_DEBUG0 - CLDMA_AP_L2TISAR0 + 4);
+	cldma_dump_regs(md_ctrl->md_id, md_ctrl->cldma_ap_pdn_base,
+			CLDMA_AP_L2TISAR0, CLDMA_AP_DEBUG0);
 	CCCI_MEM_LOG_TAG(md_ctrl->md_id, TAG, "dump AP CLDMA MISC ao register\n");
-	ccci_util_mem_dump(md_ctrl->md_id, CCCI_DUMP_MEM_DUMP, md_ctrl->cldma_ap_ao_base + CLDMA_AP_L2RIMR0,
-		      CLDMA_AP_L2RIMSR0 - CLDMA_AP_L2RIMR0 + 4);
+	cldma_dump_regs(md_ctrl->md_id, md_ctrl->cldma_ap_ao_base,
+			CLDMA_AP_L2RIMR0, CLDMA_AP_L2RIMSR0);
 }
 
 int ccci_modem_remove(struct platform_device *dev)
