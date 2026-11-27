@@ -126,6 +126,14 @@ config MTK_BQ24296_SUPPORT
 	  and config MTK_SWCHR_SUPPORT
 	  Set to Yes if BQ24296 is used.
 
+config CHARGER_BQ24196_A83
+	bool "OPPO A83 BQ24196 switching charger"
+	depends on MTK_SMART_BATTERY && I2C && OF
+	default y if MTK_A83_PROJECT_INFO
+	select REGMAP_I2C
+	help
+	  Register the A83's OPPO BQ24196 as the primary switching charger.
+
 config MTK_NCP1854_SUPPORT
 	bool "Mediatek Battery driver support NCP1854 charger IC"
 	default n
