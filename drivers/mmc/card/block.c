@@ -4886,9 +4886,16 @@ static const struct file_operations a83_emmc_devinfo_fops = {
 	.release = single_release,
 };
 
+/* Prepare the shared ColorOS directory before the MMC and display probes. */
+static int __init a83_devinfo_init(void)
+{
+	return proc_mkdir("devinfo", NULL) ? 0 : -ENOMEM;
+}
+fs_initcall(a83_devinfo_init);
+
 static void a83_emmc_publish_devinfo(struct mmc_card *card)
 {
-	static struct proc_dir_entry *directory, *emmc, *version;
+	static struct proc_dir_entry *emmc, *version;
 
 	if (!mmc_card_mmc(card) || strcmp(mmc_card_id(card), "mmc0:0001"))
 		return;
@@ -4901,13 +4908,11 @@ static void a83_emmc_publish_devinfo(struct mmc_card *card)
 	snprintf(a83_emmc_version.manufacturer, sizeof(a83_emmc_version.manufacturer),
 		 "0x%02x,0x%llx", card->cid.prv, get_unaligned_le64(card->ext_csd.fwrev));
 
-	if (!directory)
-		directory = proc_mkdir("devinfo", NULL);
-	if (directory && !emmc)
-		emmc = proc_create_data("emmc", 0444, directory,
+	if (!emmc)
+		emmc = proc_create_data("devinfo/emmc", 0444, NULL,
 					&a83_emmc_devinfo_fops, &a83_emmc);
-	if (directory && !version)
-		version = proc_create_data("emmc_version", 0444, directory,
+	if (!version)
+		version = proc_create_data("devinfo/emmc_version", 0444, NULL,
 					   &a83_emmc_devinfo_fops, &a83_emmc_version);
 	if (!emmc || !version)
 		dev_warn(&card->dev, "could not publish eMMC devinfo\n");

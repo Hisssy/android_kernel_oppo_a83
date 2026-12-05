@@ -33,6 +33,8 @@
 #include <linux/dma-buf.h>
 #include <linux/uaccess.h>
 #include <linux/atomic.h>
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
 /* #include <asm/mach-types.h> */
 #include <asm/cacheflush.h>
 #include <linux/io.h>
@@ -2460,6 +2462,30 @@ static struct fb_info *allocate_fb_by_index(struct device *dev)
 }
 #endif
 
+#ifdef CONFIG_MMC_A83_DEVINFO
+static struct proc_dir_entry *a83_lcd_devinfo;
+
+static int a83_lcd_devinfo_show(struct seq_file *seq, void *unused)
+{
+	seq_puts(seq, "Device version:\t\tft8006m\n"
+		      "Device manufacture:\t\ttianma vdo mode\n");
+	return 0;
+}
+
+static int a83_lcd_devinfo_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, a83_lcd_devinfo_show, NULL);
+}
+
+static const struct file_operations a83_lcd_devinfo_fops = {
+	.owner = THIS_MODULE,
+	.open = a83_lcd_devinfo_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+#endif
+
 static int mtkfb_probe(struct platform_device *pdev)
 {
 	struct mtkfb_device *fbdev = NULL;
@@ -2633,6 +2659,16 @@ static int mtkfb_probe(struct platform_device *pdev)
 
 	fbdev->state = MTKFB_ACTIVE;
 
+#ifdef CONFIG_MMC_A83_DEVINFO
+	/* The A.40 camera HAL reads the active panel's original devinfo. */
+	if (!strcmp(mtkfb_lcm_name, "oppo17051_tianma_ft8006m_720p_dsi_vdo")) {
+		a83_lcd_devinfo = proc_create("devinfo/lcd", 0444, NULL,
+					     &a83_lcd_devinfo_fops);
+		if (!a83_lcd_devinfo)
+			dev_warn(&pdev->dev, "could not publish LCD devinfo\n");
+	}
+#endif
+
 	if (!strcmp(mtkfb_find_lcm_driver(),
 		    "oppo17321_tianma_td4310_1080p_dsi_vdo") ||
 	    !strcmp(mtkfb_find_lcm_driver(),
@@ -2660,6 +2696,10 @@ static int mtkfb_remove(struct platform_device *pdev)
 	MSG_FUNC_ENTER();
 	/* FIXME: wait till completion of pending events */
 
+#ifdef CONFIG_MMC_A83_DEVINFO
+	proc_remove(a83_lcd_devinfo);
+	a83_lcd_devinfo = NULL;
+#endif
 	fbdev->state = MTKFB_DISABLED;
 	mtkfb_free_resources(fbdev, saved_state);
 
