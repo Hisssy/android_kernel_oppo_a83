@@ -199,7 +199,10 @@ static void mtk_cpuidle_ram_console_init(void)
 	mtk_cpuidle_aee_virt_addr = aee_rr_rec_mtk_cpuidle_footprint_va();
 	mtk_cpuidle_aee_phys_addr = aee_rr_rec_mtk_cpuidle_footprint_pa();
 
-	WARN_ON(!mtk_cpuidle_aee_virt_addr || !mtk_cpuidle_aee_phys_addr);
+	if (!mtk_cpuidle_aee_virt_addr || !mtk_cpuidle_aee_phys_addr) {
+		pr_notice("mtk_cpuidle: no ram_console footprint buffer\n");
+		return;
+	}
 
 	kernel_smc_msg(0, 2, (long)mtk_cpuidle_aee_phys_addr);
 #endif

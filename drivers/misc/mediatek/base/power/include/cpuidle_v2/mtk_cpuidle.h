@@ -51,13 +51,15 @@ int mtk_enter_idle_state(int idx);
 #define aee_addr(cpu) (mtk_cpuidle_aee_virt_addr + (cpu << 2))
 #define mtk_cpuidle_footprint_log(cpu, idx) (				\
 {									\
-	writel_relaxed(readl_relaxed(aee_addr(cpu)) | (1 << idx),	\
-		       aee_addr(cpu));					\
+	if (mtk_cpuidle_aee_virt_addr)					\
+		writel_relaxed(readl_relaxed(aee_addr(cpu)) | (1 << idx), \
+			       aee_addr(cpu));				\
 }									\
 )
 #define mtk_cpuidle_footprint_clr(cpu) (				\
 {									\
-	writel_relaxed(0, aee_addr(cpu));				\
+	if (mtk_cpuidle_aee_virt_addr)					\
+		writel_relaxed(0, aee_addr(cpu));			\
 }									\
 )
 #else
