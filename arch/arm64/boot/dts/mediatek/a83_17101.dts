@@ -13,6 +13,13 @@
 	compatible = "oppo,a83", "mediatek,mt6763";
 	model = "OPPO A83 (17101)";
 
+	vibrator {
+		compatible = "mediatek,vibrator";
+		vib_timer = <30>;
+		vib_limit = <0>;
+		vib_vol = <9>;
+	};
+
 	lcd-backlight {
 		compatible = "mediatek,lcd-backlight";
 		/* MT65XX_LED_MODE_CUST_LCM routes to the panel's LM3697. */
@@ -273,4 +280,17 @@
 	pinctrl-10 = <&a83_panel_backlight_on>;
 	pinctrl-11 = <&a83_panel_ldo_off>;
 	pinctrl-12 = <&a83_panel_ldo_on>;
+};
+
+&keypad {
+	mediatek,kpd-key-debounce = <1024>;
+	mediatek,kpd-sw-pwrkey = <KEY_POWER>;
+	mediatek,kpd-hw-pwrkey = <8>;
+	status = "okay";
+};
+
+&main_pmic {
+	/* The PMIC interrupt uses virtual GPIO162, mapped to EINT150. */
+	interrupt-parent = <&pio>;
+	interrupts = <150 IRQ_TYPE_LEVEL_HIGH 162 0>;
 };

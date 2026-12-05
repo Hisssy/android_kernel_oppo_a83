@@ -763,9 +763,15 @@ void PMIC_EINT_SETTING(struct platform_device *pdev)
 		g_pmic_irq = irq_of_parse_and_map(node, 0);
 		ret = request_irq(g_pmic_irq, (irq_handler_t)mt_pmic_eint_irq,
 				  IRQF_TRIGGER_NONE, "pmic-eint", NULL);
-		if (ret > 0)
-			pr_debug(PMICTAG "EINT IRQ NOT AVAILABLE\n");
-		enable_irq_wake(g_pmic_irq);
+		if (ret) {
+			pr_err(PMICTAG "cannot request EINT IRQ %d: %d\n",
+			       g_pmic_irq, ret);
+		} else {
+			ret = enable_irq_wake(g_pmic_irq);
+			if (ret)
+				pr_err(PMICTAG "cannot enable EINT IRQ %d wake: %d\n",
+				       g_pmic_irq, ret);
+		}
 	} else
 		pr_debug(PMICTAG "can't find compatible node\n");
 
