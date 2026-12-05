@@ -32,6 +32,8 @@
 #include <linux/cred.h>
 #include <linux/uuid.h>
 #include <net/addrconf.h>
+#include <linux/notifier.h>
+#include <linux/random.h>
 #include <linux/siphash.h>
 #include <linux/compiler.h>
 #ifdef CONFIG_BLOCK

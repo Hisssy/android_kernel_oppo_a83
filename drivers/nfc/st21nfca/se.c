@@ -320,15 +320,10 @@ int st21nfca_connectivity_event_received(struct nfc_hci_dev *hdev, u8 host,
 		 * AID		81	5 to 16
 		 * PARAMETERS	82	0 to 255
 		 */
-		if (skb->len < NFC_MIN_AID_LENGTH + 2 ||
-		    skb->data[0] != NFC_EVT_TRANSACTION_AID_TAG)
-			return -EPROTO;
-
-		/*
-		 * Buffer should have enough space for at least
-		 * two tag fields + two length fields + aid_len (skb->data[1])
-		 */
-		if (skb->len < skb->data[1] + 4)
+		if (skb->len < sizeof(*transaction) + 2 ||
+		    skb->data[0] != NFC_EVT_TRANSACTION_AID_TAG ||
+		    skb->data[1] < NFC_MIN_AID_LENGTH ||
+		    skb->len < skb->data[1] + 4)
 			return -EPROTO;
 
 		transaction = (struct nfc_evt_transaction *)devm_kzalloc(dev,

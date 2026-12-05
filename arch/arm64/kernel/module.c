@@ -30,6 +30,7 @@
 #include <asm/insn.h>
 #include <asm/sections.h>
 
+#if defined(CONFIG_MODULES) || defined(CONFIG_BPF_JIT)
 void *module_alloc(unsigned long size)
 {
 	void *p;
@@ -66,6 +67,13 @@ void *module_alloc(unsigned long size)
 	return p;
 }
 
+void module_memfree(void *module_region)
+{
+	vfree(module_region);
+}
+#endif /* CONFIG_MODULES || CONFIG_BPF_JIT */
+
+#ifdef CONFIG_MODULES
 enum aarch64_reloc_op {
 	RELOC_OP_NONE,
 	RELOC_OP_ABS,
@@ -384,7 +392,7 @@ int apply_relocate_add(Elf64_Shdr *sechdrs,
 
 			if (IS_ENABLED(CONFIG_ARM64_MODULE_PLTS) &&
 			    ovf == -ERANGE) {
-				val = module_emit_plt_entry(me, &rel[i], sym);
+				val = module_emit_plt_entry(me, loc, &rel[i], sym);
 				ovf = reloc_insn_imm(RELOC_OP_PREL, loc, val, 2,
 						     26, AARCH64_INSN_IMM_26);
 			}
@@ -425,3 +433,4 @@ int module_finalize(const Elf_Ehdr *hdr,
 
 	return 0;
 }
+#endif /* CONFIG_MODULES */
