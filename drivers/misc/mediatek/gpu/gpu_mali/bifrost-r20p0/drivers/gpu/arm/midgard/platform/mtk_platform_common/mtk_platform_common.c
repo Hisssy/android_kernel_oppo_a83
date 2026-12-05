@@ -421,6 +421,41 @@ void mtk_trigger_emi_report(u64 pa)
 	queue_work(g_aee_workqueue, &g_pa_work);
 }
 
+/* Native Mali pages are accounted outside smaps for PFNMAP mappings. */
+static int proc_gpu_memtrack_show(struct seq_file *m, void *unused)
+{
+	const struct list_head *devices = kbase_dev_list_get();
+	struct kbase_device *kbdev;
+
+	list_for_each_entry(kbdev, devices, entry) {
+		struct kbase_context *kctx;
+
+		mutex_lock(&kbdev->kctx_list_lock);
+		list_for_each_entry(kctx, &kbdev->kctx_list, kctx_list_link) {
+			int pages = atomic_read(&kctx->used_pages);
+
+			if (kctx->tgid > 0 && pages > 0)
+				seq_printf(m, "%d %d\n", kctx->tgid, pages);
+		}
+		mutex_unlock(&kbdev->kctx_list_lock);
+	}
+	kbase_dev_list_put(devices);
+	return 0;
+}
+
+static int proc_gpu_memtrack_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, proc_gpu_memtrack_show, NULL);
+}
+
+static const struct file_operations proc_gpu_memtrack_fops = {
+	.owner = THIS_MODULE,
+	.open = proc_gpu_memtrack_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
 void proc_mali_register(void)
 {
 	mali_pentry = proc_mkdir("mali", NULL);
@@ -432,6 +467,7 @@ void proc_mali_register(void)
 	INIT_WORK(&g_aee_work, aee_Handle);
 	INIT_WORK(&g_pa_work, pa_Handle);
 
+	proc_create("memtrack_gl", 0444, mali_pentry, &proc_gpu_memtrack_fops);
 	proc_create("help", 0, mali_pentry, &kbasep_gpu_help_debugfs_fops);
 	proc_create("memory_usage", 0, mali_pentry, &kbasep_gpu_memory_usage_debugfs_open);
 	proc_create("utilization", 0, mali_pentry, &kbasep_gpu_utilization_debugfs_fops);
@@ -446,6 +482,7 @@ void proc_mali_unregister(void)
 	if (!mali_pentry)
 		return;
 
+	remove_proc_entry("memtrack_gl", mali_pentry);
 	remove_proc_entry("help", mali_pentry);
 	remove_proc_entry("memory_usage", mali_pentry);
 	/*	  remove_proc_entry("utilization", mali_pentry);*/
