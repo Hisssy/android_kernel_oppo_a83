@@ -78,7 +78,7 @@
 &pio {
 	a83_volume_default: volume-default {
 		pins {
-			pins = <PINMUX_GPIO92__FUNC_GPIO92 PINMUX_GPIO94__FUNC_GPIO94>;
+			pinmux = <PINMUX_GPIO92__FUNC_GPIO92 PINMUX_GPIO94__FUNC_GPIO94>;
 			slew-rate = <0>;
 			bias-pull-up = <0>;
 			input-enable;
@@ -100,7 +100,7 @@
 
 	a83_audio_mosi_off: audio-mosi-off {
 		pins {
-			pins = <PINMUX_GPIO138__FUNC_GPIO138 PINMUX_GPIO139__FUNC_GPIO139>;
+			pinmux = <PINMUX_GPIO138__FUNC_GPIO138 PINMUX_GPIO139__FUNC_GPIO139>;
 			input-enable;
 			slew-rate = <0>;
 			bias-disable;
@@ -109,7 +109,7 @@
 
 	a83_audio_mosi_on: audio-mosi-on {
 		pins {
-			pins = <PINMUX_GPIO138__FUNC_AUD_DAT_MOSI0 PINMUX_GPIO139__FUNC_AUD_DAT_MOSI1>;
+			pinmux = <PINMUX_GPIO138__FUNC_AUD_DAT_MOSI0 PINMUX_GPIO139__FUNC_AUD_DAT_MOSI1>;
 		};
 	};
 
@@ -134,7 +134,7 @@
 
 	a83_usb_switch: usb-switch {
 		pins {
-			pins = <PINMUX_GPIO3__FUNC_GPIO3>;
+			pinmux = <PINMUX_GPIO3__FUNC_GPIO3>;
 			slew-rate = <1>;
 			output-low;
 		};
@@ -152,19 +152,19 @@
 
 	a83_panel_te_gpio: panel-te-gpio {
 		pins {
-			pins = <PINMUX_GPIO44__FUNC_GPIO44>;
+			pinmux = <PINMUX_GPIO44__FUNC_GPIO44>;
 		};
 	};
 
 	a83_panel_te_dsi: panel-te-dsi {
 		pins {
-			pins = <PINMUX_GPIO44__FUNC_DSI_TE>;
+			pinmux = <PINMUX_GPIO44__FUNC_DSI_TE>;
 		};
 	};
 
 	a83_panel_reset_low: panel-reset-low {
 		pins {
-			pins = <PINMUX_GPIO45__FUNC_GPIO45>;
+			pinmux = <PINMUX_GPIO45__FUNC_GPIO45>;
 			slew-rate = <1>;
 			output-low;
 		};
@@ -172,7 +172,7 @@
 
 	a83_panel_reset_high: panel-reset-high {
 		pins {
-			pins = <PINMUX_GPIO45__FUNC_GPIO45>;
+			pinmux = <PINMUX_GPIO45__FUNC_GPIO45>;
 			slew-rate = <1>;
 			output-high;
 		};
@@ -180,7 +180,7 @@
 
 	a83_panel_bias_pos_off: panel-bias-pos-off {
 		pins {
-			pins = <PINMUX_GPIO12__FUNC_GPIO12>;
+			pinmux = <PINMUX_GPIO12__FUNC_GPIO12>;
 			slew-rate = <1>;
 			output-low;
 		};
@@ -188,7 +188,7 @@
 
 	a83_panel_bias_pos_on: panel-bias-pos-on {
 		pins {
-			pins = <PINMUX_GPIO12__FUNC_GPIO12>;
+			pinmux = <PINMUX_GPIO12__FUNC_GPIO12>;
 			slew-rate = <1>;
 			output-high;
 		};
@@ -196,7 +196,7 @@
 
 	a83_panel_bias_neg_off: panel-bias-neg-off {
 		pins {
-			pins = <PINMUX_GPIO2__FUNC_GPIO2>;
+			pinmux = <PINMUX_GPIO2__FUNC_GPIO2>;
 			slew-rate = <1>;
 			output-low;
 		};
@@ -204,7 +204,7 @@
 
 	a83_panel_bias_neg_on: panel-bias-neg-on {
 		pins {
-			pins = <PINMUX_GPIO2__FUNC_GPIO2>;
+			pinmux = <PINMUX_GPIO2__FUNC_GPIO2>;
 			slew-rate = <1>;
 			output-high;
 		};
@@ -212,7 +212,7 @@
 
 	a83_panel_backlight_off: panel-backlight-off {
 		pins {
-			pins = <PINMUX_GPIO108__FUNC_GPIO108>;
+			pinmux = <PINMUX_GPIO108__FUNC_GPIO108>;
 			slew-rate = <1>;
 			output-low;
 		};
@@ -220,7 +220,7 @@
 
 	a83_panel_backlight_on: panel-backlight-on {
 		pins {
-			pins = <PINMUX_GPIO108__FUNC_GPIO108>;
+			pinmux = <PINMUX_GPIO108__FUNC_GPIO108>;
 			slew-rate = <1>;
 			output-high;
 		};
@@ -228,7 +228,7 @@
 
 	a83_panel_ldo_off: panel-ldo-off {
 		pins {
-			pins = <PINMUX_GPIO19__FUNC_GPIO19>;
+			pinmux = <PINMUX_GPIO19__FUNC_GPIO19>;
 			slew-rate = <1>;
 			output-low;
 		};
@@ -236,7 +236,7 @@
 
 	a83_panel_ldo_on: panel-ldo-on {
 		pins {
-			pins = <PINMUX_GPIO19__FUNC_GPIO19>;
+			pinmux = <PINMUX_GPIO19__FUNC_GPIO19>;
 			slew-rate = <1>;
 			output-high;
 		};
@@ -413,4 +413,78 @@
 &mdcldma {
 	pinctrl-names = "default";
 	pinctrl-0 = <&a83_sim_pins>;
+};
+
+&i2c1 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <400000>;
+	mediatek,use-open-drain;
+	pinctrl-names = "default";
+	pinctrl-0 = <&a83_i2c1_default>;
+	status = "okay";
+
+	alsps-apds9921@53 {
+		compatible = "oppo,a83-apds9921", "mediatek,apds9921";
+		reg = <0x53>;
+		interrupt-parent = <&pio>;
+		interrupts = <6 IRQ_TYPE_EDGE_FALLING 6 0>;
+		interrupt-names = "irq";
+		pinctrl-names = "default";
+		pinctrl-0 = <&a83_alsps_irq>;
+		ps_threshold_high = <400>;
+		ps_threshold_low = <350>;
+		als_gain1 = <1>;
+		als_gain2 = <2>;
+		oppo,ps-adjust-params = <30 60 80 20 30 800 850 0 850 8000 60 5 900 140 180>;
+	};
+	accel-lis3dh@19 {
+		compatible = "oppo,lis3dh";
+		reg = <0x19>;
+		interrupt-parent = <&pio>;
+		interrupts = <4 IRQ_TYPE_EDGE_FALLING 4 0>;
+		interrupt-names = "irq";
+		i2c_num = <1>;
+		direction = <7>;
+		power_id = <0xffff>;
+		power_vol = <0>;
+		firlen = <0>;
+		is_eint_supported = <1>;
+		is_batch_supported = <1>;
+	};
+
+	magnetometer@c {
+		compatible = "mediatek,akm09911";
+		reg = <0x0c>;
+		reset-gpios = <&pio 5 GPIO_ACTIVE_LOW>;
+		i2c_num = <1>;
+		i2c_addr = <0x0c 0 0 0>;
+		direction = <3>;
+		power_id = <0xffff>;
+		power_vol = <0>;
+	};
+};
+
+&pio {
+	a83_i2c1_default: i2c1-default {
+		pins {
+			pinmux = <PINMUX_GPIO81__FUNC_SDA1 PINMUX_GPIO84__FUNC_SCL1>;
+			input-enable;
+			bias-pull-up = <0>;
+		};
+	};
+
+	a83_alsps_irq: alsps-irq {
+		pins {
+			pinmux = <PINMUX_GPIO6__FUNC_GPIO6>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+};
+
+&i2c3 {
+	rt9465@4b {
+		status = "disabled";
+	};
 };

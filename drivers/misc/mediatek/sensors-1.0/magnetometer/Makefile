@@ -11,3 +11,4 @@ obj-$(CONFIG_MTK_AKM09915_NEW)         +=  akm09915/
 obj-$(CONFIG_MTK_AKM09911)         +=  akm09911/
 obj-$(CONFIG_MTK_AKM09918)          +=  akm09918/
 obj-$(CONFIG_MTK_AFX133)	+=  afx133/
+obj-$(CONFIG_MTK_AKM09911_A83) += akm09911-a83/

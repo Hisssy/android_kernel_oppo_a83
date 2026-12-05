@@ -9,3 +9,4 @@ obj-$(CONFIG_MTK_LSM6DS3HG)+= lsm6ds3hg/
 obj-$(CONFIG_MTK_BMI160_I2C)   += bmi160-i2c/
 obj-$(CONFIG_MTK_MPU6050G)   += mpu6050g/
 obj-$(CONFIG_MTK_MXC400X_PRIZE)   +=  mxc400x_prize/
+obj-$(CONFIG_MTK_LIS3DH_NEW) += lis3dh/

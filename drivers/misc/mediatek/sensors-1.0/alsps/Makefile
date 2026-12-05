@@ -13,3 +13,4 @@ obj-$(CONFIG_MTK_STK3X3X)	+=  stk3x3x/
 #prize-add sensor-pengzhipeng-20190419-start
 obj-$(CONFIG_MTK_STK3332_V2000)	+=  stk3332_v2000/
 #prize-add sensor-pengzhipeng-20190419-end
+obj-$(CONFIG_MTK_APDS9921_A83) += apds9921-a83.o
