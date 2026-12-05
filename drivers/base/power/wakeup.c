@@ -13,6 +13,7 @@
 #include <linux/export.h>
 #include <linux/suspend.h>
 #include <linux/seq_file.h>
+#include <linux/proc_fs.h>
 #include <linux/debugfs.h>
 #include <linux/pm_wakeirq.h>
 #include <linux/types.h>
@@ -1049,6 +1050,14 @@ static int print_wakeup_source_stats(struct seq_file *m,
 		active_time = ktime_set(0, 0);
 	}
 
+	if (m->private) {
+		/* Android's legacy /proc/wakelocks reports times in nanoseconds. */
+		seq_printf(m, "\"%s\"\t%lu\t%lu\t%lu\t%lld\t%lld\t%lld\t%lld\t%lld\n",
+			   ws->name, active_count, ws->expire_count,
+			   ws->wakeup_count, ktime_to_ns(active_time),
+			   ktime_to_ns(total_time), ktime_to_ns(max_time),
+			   ktime_to_ns(ws->last_time), ktime_to_ns(prevent_sleep_time));
+	} else
 	seq_printf(m, "%-32s\t%lu\t\t%lu\t\t%lu\t\t%lu\t\t%lld\t\t%lld\t\t%lld\t\t%lld\t\t%lld\n",
 		   ws->name, active_count, ws->event_count,
 		   ws->wakeup_count, ws->expire_count,
@@ -1070,6 +1079,10 @@ static int wakeup_sources_stats_show(struct seq_file *m, void *unused)
 	struct wakeup_source *ws;
 	int srcuidx;
 
+	if (m->private)
+		seq_puts(m, "name\tcount\texpire_count\twake_count\tactive_since\t"
+			 "total_time\tmax_time\tlast_change\tprevent_suspend_time\n");
+	else
 	seq_puts(m, "name\t\t\t\t\tactive_count\tevent_count\twakeup_count\t"
 		"expire_count\tactive_since\ttotal_time\tmax_time\t"
 		"last_change\tprevent_suspend_time\n");
@@ -1089,6 +1102,19 @@ static int wakeup_sources_stats_open(struct inode *inode, struct file *file)
 	return single_open(file, wakeup_sources_stats_show, NULL);
 }
 
+static int wakelocks_stats_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wakeup_sources_stats_show, inode);
+}
+
+static const struct file_operations wakelocks_stats_fops = {
+	.owner = THIS_MODULE,
+	.open = wakelocks_stats_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
 static const struct file_operations wakeup_sources_stats_fops = {
 	.owner = THIS_MODULE,
 	.open = wakeup_sources_stats_open,
@@ -1099,6 +1125,7 @@ static const struct file_operations wakeup_sources_stats_fops = {
 
 static int __init wakeup_sources_debugfs_init(void)
 {
+	proc_create("wakelocks", 0444, NULL, &wakelocks_stats_fops);
 	wakeup_sources_stats_dentry = debugfs_create_file("wakeup_sources",
 			S_IRUGO, NULL, NULL, &wakeup_sources_stats_fops);
 	return 0;
