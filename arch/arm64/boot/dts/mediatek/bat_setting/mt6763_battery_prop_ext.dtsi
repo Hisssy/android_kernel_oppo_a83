@@ -11,7 +11,7 @@
  * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
-bat_gm30: battery{
+bat_gm30: MT6763_BATTERY_NODE_NAME {
 	compatible = "mediatek,bat_gm30";
 	DIFFERENCE_FULLOCV_ITH = <(200)>; /*	Charging termination current.*/
 	/*	If ui_soc shows 1% more than X minites, system will shutdown.*/

@@ -11,7 +11,7 @@
  * GNU General Public License for more details.
  */
 
-bat_gm30: battery{
+bat_gm30: MT6763_BATTERY_NODE_NAME {
 	compatible = "mediatek,bat_gm30";
 	/*	Charging termination current.*/
 	DIFFERENCE_FULLOCV_ITH = <(200)>;

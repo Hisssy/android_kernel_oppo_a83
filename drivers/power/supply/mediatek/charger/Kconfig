@@ -117,6 +117,13 @@ config MTK_CHARGER_UNLIMITED
 	  It is mainly used for long-term tests.
 	  It depends on config MTK_CHARGER.
 
+config CHARGER_BQ24196_A83
+	bool "OPPO A83 BQ24196 switching charger"
+	depends on MTK_SMART_BATTERY && I2C && OF
+	select REGMAP_I2C
+	help
+	  Register the A83's BQ24196 as the primary switching charger.
+
 config MTK_BQ24196_SUPPORT
 	bool "MediaTek Battery driver for TI BQ24196"
 	help

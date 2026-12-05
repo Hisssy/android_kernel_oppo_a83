@@ -4,6 +4,7 @@
 /dts-v1/;
 #endif
 
+#define MT6763_BATTERY_NODE_NAME bat_gm30
 #include "mt6763.dts"
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
@@ -293,4 +294,40 @@
 	/* The PMIC interrupt uses virtual GPIO162, mapped to EINT150. */
 	interrupt-parent = <&pio>;
 	interrupts = <150 IRQ_TYPE_LEVEL_HIGH 162 0>;
+};
+
+&i2c5 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <300000>;
+	mediatek,use-open-drain;
+
+	charger@6b {
+		compatible = "oppo,bq24196-charger";
+		reg = <0x6b>;
+		qcom,input_current_charger_ma = <2000>;
+		qcom,input_current_usb_ma = <500>;
+		qcom,iterm-disabled = <0>;
+		qcom,iterm-ma = <150>;
+		qcom,recharge-mv = <100>;
+		qcom,little_cool_bat_decidegc = <120>;
+		qcom,temp_little_cool_vfloat_mv = <4370>;
+		qcom,temp_little_cool_fastchg_current_ma = <1380>;
+		qcom,normal_bat_decidegc = <220>;
+		qcom,temp_normal_vfloat_mv_normalchg = <4370>;
+		qcom,temp_normal_fastchg_current_ma = <2024>;
+		qcom,warm_bat_decidegc = <450>;
+		qcom,temp_warm_vfloat_mv = <4080>;
+		qcom,temp_warm_fastchg_current_ma = <725>;
+		qcom,hot_bat_decidegc = <530>;
+	};
+};
+
+&charger {
+	/delete-property/ enable_pe_plus;
+	/delete-property/ enable_pe_2;
+	/delete-property/ enable_pe_3;
+	/delete-property/ enable_pe_4;
+	/delete-property/ enable_type_c;
+	/delete-property/ enable_dynamic_mivr;
 };
