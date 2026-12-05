@@ -2395,6 +2395,44 @@ static struct uart_driver mtk_uart_drv = {
 };
 
 /*---------------------------------------------------------------------------*/
+static void mtk_uart_clear_port(void *data)
+{
+	struct mtk_uart *uart = data;
+
+	uart->registers_saved = false;
+	uart->port.dev = NULL;
+#if !defined(CONFIG_MTK_LEGACY) && !defined(CONFIG_FPGA_EARLY_PORTING)
+	set_uart_pinctrl(uart->nport, NULL);
+#endif
+}
+
+#if !defined(CONFIG_FPGA_EARLY_PORTING)
+static void mtk_uart_release_clock(void *data)
+{
+	struct clk **slot = data;
+
+	clk_unprepare(*slot);
+	*slot = NULL;
+}
+
+static int mtk_uart_prepare_clock(struct device *dev, const char *name,
+				  struct clk **slot)
+{
+	struct clk *clk;
+	int ret;
+
+	clk = devm_clk_get(dev, name);
+	if (IS_ERR(clk))
+		return PTR_ERR(clk);
+	ret = clk_prepare(clk);
+	if (ret)
+		return ret;
+
+	*slot = clk;
+	return devm_add_action_or_reset(dev, mtk_uart_release_clock, slot);
+}
+#endif
+
 static int mtk_uart_probe(struct platform_device *pdev)
 {
 	struct mtk_uart *uart;
@@ -2407,7 +2445,6 @@ static int mtk_uart_probe(struct platform_device *pdev)
 		"uart3-main",
 		"uart4-main",
 	};
-	struct mtk_uart_setting *uart_setting = NULL;
 #if !defined(CONFIG_MTK_LEGACY)
 	/* for GPIO pinctrl */
 	struct pinctrl *ppinctrl = NULL;
@@ -2421,7 +2458,7 @@ static int mtk_uart_probe(struct platform_device *pdev)
 		if (err)
 			pr_err("[DTS] get uart platform_device id fail!!\n");
 	}
-	if (pdev->id >= UART_NR) {
+	if (pdev->id < 0 || pdev->id >= UART_NR) {
 		pr_err("DTS cell ID %d > UART nuber %d\n",
 			pdev->id, UART_NR);
 		return -ENODEV;
@@ -2430,51 +2467,9 @@ static int mtk_uart_probe(struct platform_device *pdev)
 	uart = &mtk_uarts[pdev->id];
 	MSG_FUNC_ENTRY();
 
-/* For clock setting */
-#if !defined(CONFIG_FPGA_EARLY_PORTING)
-	uart_setting = get_uart_default_settings(pdev->id);
-
-	uart_setting->clk_uart_main =
-			devm_clk_get(&pdev->dev,
-			clk_uart_name[pdev->id]);
-	if (IS_ERR(uart_setting->clk_uart_main)) {
-		pr_err("[UART%d][CCF]cannot get %s clock. ptr_err:%ld\n",
-		pdev->id, clk_uart_name[pdev->id]
-		       , PTR_ERR(uart_setting->clk_uart_main));
-		return PTR_ERR(uart_setting->clk_uart_main);
-	}
-	err = clk_prepare(uart_setting->clk_uart_main);
-	if (err) {
-		pr_err("[UART%d] cannot prepare main clk ctrl\n",
-				pdev->id);
+	err = devm_add_action_or_reset(&pdev->dev, mtk_uart_clear_port, uart);
+	if (err)
 		return err;
-	}
-	pr_debug("[UART%d][CCF]clk_uart_main:%p\n",
-		pdev->id, uart_setting->clk_uart_main);
-
-	if (pdev->id == 0) {
-		struct clk *clk_uart0_dma =
-			devm_clk_get(&pdev->dev, "uart-apdma");
-
-		if (IS_ERR(clk_uart0_dma)) {
-			pr_err("[UART][CCF]cannot get clk_uart0_dma clock");
-			pr_err("ptr_err: %ld\n", PTR_ERR(clk_uart0_dma));
-			return PTR_ERR(clk_uart0_dma);
-		}
-		err = clk_prepare(clk_uart0_dma);
-		if (err) {
-			pr_err("[UART%d] cannot prepare dma clk ctrl\n",
-				pdev->id);
-			return err;
-		}
-
-		set_uart_dma_clk(pdev->id, clk_uart0_dma);
-		pr_debug("[UART][CCF]clk_uart0_dma:%p\n", clk_uart0_dma);
-	}
-#else
-	pr_debug("[UART][CCF]%s:CONFIG_FPGA_EARLY_PORTING is defined!\n",
-			__func__);
-#endif
 
 /* For GPIO setting */
 #if !defined(CONFIG_MTK_LEGACY) && !defined(CONFIG_FPGA_EARLY_PORTING)
@@ -2493,6 +2488,18 @@ static int mtk_uart_probe(struct platform_device *pdev)
 	pr_debug("or CONFIG_FPGA_EARLY_PORTING is defined!\n");
 #endif /* !defined(CONFIG_MTK_LEGACY) && !defined(CONFIG_FPGA_EARLY_PORTING) */
 
+#if !defined(CONFIG_FPGA_EARLY_PORTING)
+	err = mtk_uart_prepare_clock(&pdev->dev, clk_uart_name[pdev->id],
+				     &uart->setting->clk_uart_main);
+	if (err)
+		return err;
+	if (pdev->id == 0) {
+		err = mtk_uart_prepare_clock(&pdev->dev, "uart-apdma", &clk_uart_dma);
+		if (err)
+			return err;
+	}
+#endif
+
 	if (uart->setting->support_33bits) {
 		pdev->dev.coherent_dma_mask = DMA_BIT_MASK(33);
 		if (dma_set_mask(&pdev->dev, DMA_BIT_MASK(33))) {
@@ -2503,18 +2510,22 @@ static int mtk_uart_probe(struct platform_device *pdev)
 		pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
 	}
 	uart->port.dev = &pdev->dev;
-	err = uart_add_one_port(&mtk_uart_drv, &uart->port);
-	if (!err)
-		platform_set_drvdata(pdev, uart);
-
 #if defined(ENABLE_VFIFO)
 	err = mtk_uart_vfifo_create(uart);
 	if (err) {
 		mtk_uart_vfifo_delete(uart);
-		pr_err("create vff buffer fail:%d\n", err);
+		return err;
 	}
 #endif
-	return err;
+	err = uart_add_one_port(&mtk_uart_drv, &uart->port);
+	if (err) {
+#if defined(ENABLE_VFIFO)
+		mtk_uart_vfifo_delete(uart);
+#endif
+		return err;
+	}
+	platform_set_drvdata(pdev, uart);
+	return 0;
 }
 
 /*---------------------------------------------------------------------------*/

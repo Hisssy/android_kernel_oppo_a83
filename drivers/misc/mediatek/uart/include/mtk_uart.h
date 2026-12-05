@@ -207,6 +207,7 @@ struct mtk_uart {
 	unsigned int fcr_back_up;
 
 	struct mtk_uart_register registers;
+	bool registers_saved;
 	struct mtk_uart_dma dma_tx;
 	struct mtk_uart_dma dma_rx;
 	struct mtk_uart_vfifo *tx_vfifo;

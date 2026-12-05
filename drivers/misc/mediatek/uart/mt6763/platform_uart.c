@@ -61,12 +61,6 @@ void set_uart_pinctrl(int idx, struct pinctrl *ppinctrl)
 #if !defined(CONFIG_FPGA_EARLY_PORTING)
 /* struct clk *clk_uart_main; */
 struct clk *clk_uart_dma;
-void set_uart_dma_clk(int idx, struct clk *dma_clk)
-{
-	pr_debug("[UART%d][CCF]enabled clk_uart_dma:%p\n",
-				idx, dma_clk);
-	clk_uart_dma = dma_clk;
-}
 #endif
 
 #ifdef ENABLE_RAW_DATA_DUMP
@@ -2265,6 +2259,7 @@ void mtk_uart_save(struct mtk_uart *uart)
 	unsigned long base;
 	unsigned long flags;
 
+	uart->registers_saved = false;
 	/* UART never power on, no need save */
 	if (uart->poweron_count == 0)
 		return;
@@ -2299,6 +2294,7 @@ void mtk_uart_save(struct mtk_uart *uart)
 
 	uart->registers.rx_sel = UART_READ32(UART_RX_SEL);
 
+	uart->registers_saved = true;
 	spin_unlock_irqrestore(&mtk_console_lock, flags);
 #endif
 }
@@ -2313,6 +2309,11 @@ void mtk_uart_restore(void)
 
 	for (i = 0; i < UART_NR; i++) {
 		uart = &mtk_uarts[i];
+		if (!uart->port.dev || dev_get_drvdata(uart->port.dev) != uart ||
+		    !uart->registers_saved)
+			continue;
+
+		uart->registers_saved = false;
 		base = uart->base;
 
 		mtk_uart_power_up(uart);

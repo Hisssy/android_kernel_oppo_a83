@@ -99,7 +99,7 @@ void mtk_uart_disable_dpidle(struct mtk_uart *uart);
 int  mtk_uart_plat_info_query(const char str[]);
 
 #if !defined(CONFIG_MTK_LEGACY)
-void set_uart_dma_clk(int port_id, struct clk *dma_clk);
+extern struct clk *clk_uart_dma;
 void set_uart_pinctrl(int idx, struct pinctrl *ppinctrl);
 #endif /* !defined(CONFIG_MTK_LEGACY) */
 
