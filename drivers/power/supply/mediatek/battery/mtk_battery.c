@@ -1164,6 +1164,24 @@ static ssize_t store_UI_SOC(
 static DEVICE_ATTR(UI_SOC, 0664, show_UI_SOC,
 		   store_UI_SOC);
 
+static ssize_t coulomb_count_uah_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	int car, ret;
+
+	if (is_fg_disabled())
+		return -ENODEV;
+
+	ret = gauge_dev_get_coulomb(gm.gdev, &car);
+	if (ret)
+		return ret;
+
+	/* MT6356 reports a signed accumulator in 0.1 mAh units. */
+	return sprintf(buf, "%lld\n", (long long)car * 100);
+}
+
+static DEVICE_ATTR(coulomb_count_uah, 0400, coulomb_count_uah_show, NULL);
+
 
 /* ============================================================ */
 /* Internal function */
@@ -4304,6 +4322,10 @@ static int __init battery_probe(struct platform_device *dev)
 #endif
 	ret = device_create_file(&(dev->dev), &dev_attr_Battery_Temperature);
 	ret = device_create_file(&(dev->dev), &dev_attr_UI_SOC);
+	ret = device_create_file(&dev->dev, &dev_attr_coulomb_count_uah);
+	if (ret)
+		dev_warn(&dev->dev, "could not expose coulomb counter: %d\n",
+			 ret);
 
 	/* sysfs node */
 	ret_device_file = device_create_file(&(dev->dev),
