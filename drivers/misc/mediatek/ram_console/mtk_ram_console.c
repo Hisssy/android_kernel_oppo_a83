@@ -690,8 +690,8 @@ struct ram_console_memory_info {
 
 static void ram_console_fatal(const char *str)
 {
-	pr_err("ram_console: FATAL:%s\n", str);
-	BUG();
+	/* Legacy A.40 LK does not populate the 4.9 ram_console_memory_info header. */
+	pr_err("ram_console: NON-FATAL:%s\n", str);
 }
 
 void __weak pstore_set_addr_size(unsigned int addr, unsigned int size,
@@ -789,6 +789,10 @@ static int __init ram_console_early_init(void)
 			size  = sram.size;
 			bufp = ioremap_wc(sram.start, sram.size);
 		} else if (sram.def_type == RAM_CONSOLE_DEF_DRAM) {
+			if (!memory_info_data.dram_addr || !memory_info_data.dram_size) {
+				pr_err("ram_console: missing dram memory_info, skipping\n");
+				return -ENODEV;
+			}
 			pr_info("ram_console: using dram:0x%x\n",
 					memory_info_data.dram_addr);
 			start = memory_info_data.dram_addr;
@@ -874,6 +878,9 @@ static int __init ram_console_late_init(void)
 console_initcall(ram_console_early_init);
 late_initcall(ram_console_late_init);
 
+extern void pstore_set_addr_size(unsigned int addr, unsigned int size,
+		unsigned int console_size, unsigned int pmsg_size);
+
 int ram_console_pstore_reserve_memory(struct reserved_mem *rmem)
 {
 	pr_info("[memblock]%s: 0x%llx - 0x%llx (0x%llx)\n", "mediatek,pstore",
@@ -881,6 +888,8 @@ int ram_console_pstore_reserve_memory(struct reserved_mem *rmem)
 		 (unsigned long long)rmem->base +
 		 (unsigned long long)rmem->size,
 		 (unsigned long long)rmem->size);
+	pstore_set_addr_size((unsigned int)rmem->base, (unsigned int)rmem->size,
+			     0x40000, 0x10000);
 	return 0;
 }
 

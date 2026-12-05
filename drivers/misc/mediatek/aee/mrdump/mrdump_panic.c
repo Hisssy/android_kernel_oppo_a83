@@ -227,12 +227,19 @@ static struct notifier_block die_blk = {
 
 static int __init mrdump_panic_init(void)
 {
+	int mini_ret;
+
 	mrdump_hw_init();
 	mrdump_cblock_init();
-	mrdump_mini_init();
+	mini_ret = mrdump_mini_init();
 
 	mrdump_full_init();
 	mrdump_wdt_init();
+
+	if (mini_ret < 0 && !mrdump_cblock) {
+		pr_notice("ipanic: no mrdump header/control block, skipping notifiers\n");
+		return 0;
+	}
 
 	atomic_notifier_chain_register(&panic_notifier_list, &panic_blk);
 	register_die_notifier(&die_blk);

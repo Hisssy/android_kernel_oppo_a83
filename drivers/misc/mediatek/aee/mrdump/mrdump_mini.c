@@ -793,8 +793,8 @@ EXPORT_SYMBOL(mrdump_mini_ke_cpu_regs);
 
 static void mrdump_mini_fatal(const char *str)
 {
-	LOGE("minirdump: FATAL:%s\n", str);
-	BUG();
+	/* Legacy A.40 LK does not pass the 4.9 minirdump address/size header. */
+	LOGE("minirdump: NON-FATAL:%s\n", str);
 }
 
 static unsigned int mrdump_mini_addr;
@@ -834,6 +834,7 @@ static void mrdump_mini_build_elf_misc(void)
 			mrdump_mini_addr, mrdump_mini_size,
 			(unsigned int)MRDUMP_MINI_HEADER_SIZE);
 		mrdump_mini_fatal("illegal addr size");
+		return;
 	}
 	mrdump_mini_add_misc_pa(task_info_va, task_info_pa,
 			sizeof(struct aee_process_info), 0, "PROC_CUR_TSK");
@@ -1003,6 +1004,7 @@ static void __init mrdump_mini_elf_header_init(void)
 				mrdump_mini_addr,
 				mrdump_mini_size);
 		mrdump_mini_fatal("illegal addr size");
+		return;
 	}
 	if (mrdump_mini_ehdr == NULL) {
 		LOGE("mrdump mini reserve buffer fail");
@@ -1021,6 +1023,8 @@ int mrdump_mini_init(void)
 	struct pt_regs regs;
 
 	mrdump_mini_elf_header_init();
+	if (!mrdump_mini_ehdr)
+		return -ENODEV;
 
 	fill_psinfo(&mrdump_mini_ehdr->psinfo.data);
 	fill_note_S(&mrdump_mini_ehdr->psinfo.note, "vmlinux", NT_PRPSINFO,
