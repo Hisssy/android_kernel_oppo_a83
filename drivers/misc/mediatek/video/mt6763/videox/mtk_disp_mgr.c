@@ -991,30 +991,156 @@ static int __frame_config(struct frame_queue_t *frame_node)
 	return 0;
 }
 
-static long _ioctl_frame_config(unsigned long arg)
+/* Native arm64 frame payload used by the 4.4 Volla composer. */
+struct a83_legacy_input {
+	void *src_base_addr;
+	void *src_phy_addr;
+	enum DISP_BUFFER_SOURCE buffer_source;
+	enum DISP_BUFFER_TYPE security;
+	enum DISP_FORMAT src_fmt;
+	enum DISP_ALPHA_TYPE src_alpha;
+	enum DISP_ALPHA_TYPE dst_alpha;
+	enum DISP_YUV_RANGE_ENUM yuv_range;
+
+	enum DISP_ORIENTATION layer_rotation;
+	enum DISP_LAYER_TYPE layer_type;
+	enum DISP_ORIENTATION video_rotation;
+
+	__u32 next_buff_idx;
+	int src_fence_fd;	/* fence to be waited before using this buffer. -1 if invalid */
+	void *src_fence_struct;	/* fence struct of src_fence_fd, used in kernel */
+
+	__u32 src_color_key;
+	__u32 frm_sequence;
+	__u32 dim_color;
+
+	void *dirty_roi_addr;
+	__u16 dirty_roi_num;
+
+	__u16 src_pitch;
+	__u16 src_offset_x, src_offset_y;
+	__u16 src_width, src_height;
+	__u16 tgt_offset_x, tgt_offset_y;
+	__u16 tgt_width, tgt_height;
+
+	__u8 alpha_enable;
+	__u8 alpha;
+	__u8 sur_aen;
+	__u8 src_use_color_key;
+	__u8 layer_id;
+	__u8 layer_enable;
+	__u8 src_direct_link;
+
+	__u8 isTdshp;
+	__u8 identity;
+	__u8 connected_type;
+	__s8 ext_sel_layer;
+};
+
+struct a83_legacy_frame {
+	enum DISP_SESSION_USER setter;
+	unsigned int session_id;
+
+	/* input config */
+	unsigned int input_layer_num;
+	struct a83_legacy_input input_cfg[12];
+	unsigned int overlap_layer_num;
+
+	/* constant layer */
+	unsigned int const_layer_num;
+	struct a83_legacy_input const_layer[1];
+
+	/* output config */
+	int output_en;
+	struct disp_output_config output_cfg;
+
+	/* trigger config */
+	enum DISP_MODE mode;
+	unsigned int present_fence_idx;
+	int prev_present_fence_fd;
+	void *prev_present_fence_struct;
+	enum EXTD_TRIGGER_MODE tigger_mode;
+	enum DISP_SESSION_USER user;
+
+	/* ccorr config */
+	struct disp_ccorr_config ccorr_config;
+
+	/* res_idx: SF/HWC selects which resolution to use */
+	int res_idx;
+};
+
+static char a83_legacy_hwc;
+
+static void a83_import_layer(struct disp_input_config *dst,
+			     const struct a83_legacy_input *src)
 {
-	void *ret_val = NULL;
+	/* Copy shared fields around the 4.9 additions and internal fence. */
+	memcpy(dst, src, offsetof(struct disp_input_config, dataspace));
+	memcpy(&dst->layer_rotation, &src->layer_rotation,
+	       offsetof(struct a83_legacy_input, src_fence_fd) +
+	       sizeof(src->src_fence_fd) - offsetof(struct a83_legacy_input, layer_rotation));
+	memcpy(&dst->src_color_key, &src->src_color_key,
+	       offsetof(struct a83_legacy_input, src_pitch) -
+	       offsetof(struct a83_legacy_input, src_color_key));
+	memcpy(&dst->src_pitch, &src->src_pitch,
+	       offsetof(struct a83_legacy_input, ext_sel_layer) +
+	       sizeof(src->ext_sel_layer) - offsetof(struct a83_legacy_input, src_pitch));
+}
+
+static int a83_import_frame(struct disp_frame_cfg_t *dst, void __user *arg)
+{
+	struct a83_legacy_frame *src;
+	unsigned int i;
+
+	src = memdup_user(arg, sizeof(*src));
+	if (IS_ERR(src))
+		return PTR_ERR(src);
+
+	dst->setter = src->setter;
+	dst->session_id = src->session_id;
+	dst->input_layer_num = src->input_layer_num;
+	dst->overlap_layer_num = src->overlap_layer_num;
+	dst->const_layer_num = src->const_layer_num;
+	for (i = 0; i < ARRAY_SIZE(src->input_cfg); i++)
+		a83_import_layer(&dst->input_cfg[i], &src->input_cfg[i]);
+	a83_import_layer(&dst->const_layer[0], &src->const_layer[0]);
+
+	dst->output_en = src->output_en;
+	dst->output_cfg = src->output_cfg;
+	dst->output_cfg.src_fence_struct = NULL;
+	dst->mode = src->mode;
+	dst->present_fence_idx = src->present_fence_idx;
+	dst->prev_present_fence_fd = src->prev_present_fence_fd;
+	dst->tigger_mode = src->tigger_mode;
+	dst->user = src->user;
+	dst->ccorr_config = src->ccorr_config;
+	dst->res_idx = src->res_idx;
+
+	kfree(src);
+	return 0;
+}
+
+static long _ioctl_frame_config(struct file *file, unsigned long arg)
+{
+	int ret;
 	struct frame_queue_t *frame_node;
 	struct disp_frame_cfg_t *frame_cfg;
 
 	frame_node = frame_queue_node_create();
-	if (IS_ERR_OR_NULL(frame_node)) {
-		ret_val = ERR_PTR(-ENOMEM);
-		return PTR_ERR(ret_val);
-	}
+	if (IS_ERR_OR_NULL(frame_node))
+		return -ENOMEM;
 
-	/* this is initialized correctly when get node from framequeue list */
 	frame_cfg = &frame_node->frame_cfg;
-	if (copy_from_user(frame_cfg, (void __user *)arg,
-			   sizeof(*frame_cfg))) {
-		ret_val = ERR_PTR(-EFAULT);
-		pr_debug("[FB Driver]: copy_from_user failed! line:%d\n",
-		       __LINE__);
+	if (READ_ONCE(file->private_data) == &a83_legacy_hwc)
+		ret = a83_import_frame(frame_cfg, (void __user *)arg);
+	else
+		ret = copy_from_user(frame_cfg, (void __user *)arg,
+				     sizeof(*frame_cfg)) ? -EFAULT : 0;
+	if (ret)
 		goto Error;
-	}
 
 	if (disp_validate_ioctl_params(frame_cfg)) {
-		ret_val = ERR_PTR(-EINVAL);
+		ret = -EINVAL;
 		goto Error;
 	}
 
@@ -1023,7 +1149,7 @@ static long _ioctl_frame_config(unsigned long arg)
 Error:
 	frame_queue_node_recycle(frame_node);
 
-	return PTR_ERR(ret_val);
+	return ret;
 }
 
 static int _ioctl_wait_all_jobs_done(unsigned long arg)
@@ -1102,13 +1228,17 @@ int _ioctl_get_is_driver_suspend(unsigned long arg)
 	return ret;
 }
 
-int _ioctl_get_display_caps(unsigned long arg)
+/* The A83 LOS composer uses the 4.4 layout, before the color fields. */
+#define A83_DISP_CAPS_SIZE offsetof(struct disp_caps_info, lcm_color_mode)
+#define A83_DISP_IOCTL_GET_DISPLAY_CAPS _IOC(_IOC_WRITE, 'O', 219, A83_DISP_CAPS_SIZE)
+
+static int _ioctl_get_display_caps(unsigned long arg, size_t size)
 {
 	int ret = 0;
 	struct disp_caps_info caps_info;
 	void __user *argp = (void __user *)arg;
 
-	if (copy_from_user(&caps_info, argp, sizeof(caps_info))) {
+	if (copy_from_user(&caps_info, argp, size)) {
 		pr_debug("[FB]: copy_from_user failed! line:%d\n", __LINE__);
 		ret = -EFAULT;
 	}
@@ -1140,13 +1270,14 @@ int _ioctl_get_display_caps(unsigned long arg)
 	if (disp_partial_is_support())
 		caps_info.disp_feature |= DISP_FEATURE_PARTIAL;
 
-	if (disp_helper_get_option(DISP_OPT_HRT))
+	/* The legacy composer cannot submit the 4.9 HRT layer layout. */
+	if (size == sizeof(caps_info) && disp_helper_get_option(DISP_OPT_HRT))
 		caps_info.disp_feature |= DISP_FEATURE_HRT;
 
 #ifdef DISP_SYNC_ENABLE
 	caps_info.disp_feature |= DISP_FEATURE_FENCE_WAIT;
 #endif
-	if (copy_to_user(argp, &caps_info, sizeof(caps_info))) {
+	if (copy_to_user(argp, &caps_info, size)) {
 		pr_debug("[FB]: copy_to_user failed! line:%d\n", __LINE__);
 		ret = -EFAULT;
 	}
@@ -1459,7 +1590,14 @@ long mtk_disp_mgr_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		return _ioctl_get_info(arg);
 	}
 	case DISP_IOCTL_GET_DISPLAY_CAPS: {
-		return _ioctl_get_display_caps(arg);
+		return _ioctl_get_display_caps(arg, sizeof(struct disp_caps_info));
+	}
+	case A83_DISP_IOCTL_GET_DISPLAY_CAPS: {
+		int ret = _ioctl_get_display_caps(arg, A83_DISP_CAPS_SIZE);
+
+		if (!ret)
+			WRITE_ONCE(file->private_data, &a83_legacy_hwc);
+		return ret;
 	}
 	case DISP_IOCTL_GET_VSYNC_FPS: {
 		return _ioctl_get_vsync(arg);
@@ -1474,7 +1612,7 @@ long mtk_disp_mgr_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		return _ioctl_prepare_buffer(arg, PREPARE_OUTPUT_FENCE);
 	}
 	case DISP_IOCTL_FRAME_CONFIG: {
-		return _ioctl_frame_config(arg);
+		return _ioctl_frame_config(file, arg);
 	}
 	case DISP_IOCTL_WAIT_ALL_JOBS_DONE:
 		return _ioctl_wait_all_jobs_done(arg);
@@ -1615,6 +1753,9 @@ static long mtk_disp_mgr_compat_ioctl(struct file *file, unsigned int cmd,
 	case COMPAT_DISP_IOCTL_GET_SESSION_INFO: {
 		return _compat_ioctl_get_info(file, arg);
 	}
+	case A83_DISP_IOCTL_GET_DISPLAY_CAPS:
+		return _ioctl_get_display_caps((unsigned long)compat_ptr(arg),
+					      A83_DISP_CAPS_SIZE);
 	case COMPAT_DISP_IOCTL_GET_DISPLAY_CAPS: {
 		return _compat_ioctl_get_display_caps(file, arg);
 	}

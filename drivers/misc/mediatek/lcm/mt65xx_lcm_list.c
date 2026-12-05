@@ -27,7 +27,12 @@ enum LCM_DSI_MODE_CON lcm_dsi_mode;
 #define LCD_HW_ID_STATUS_FLOAT 0x02
 #define LCD_HW_ID_STATUS_ERROR  0x03
 
+extern struct LCM_DRIVER oppo17051_tianma_ft8006m_720p_dsi_vdo_lcm_drv;
+
 struct LCM_DRIVER *lcm_driver_list[] = {
+#if defined(OPPO17051_TIANMA_FT8006M_720P_DSI_VDO)
+	&oppo17051_tianma_ft8006m_720p_dsi_vdo_lcm_drv,
+#endif
 	
 /*prize-add lcm-zhaopengge-20200826-start*/	
 #if defined(NL9911_FHDP_DSI_VDO_INCELL)

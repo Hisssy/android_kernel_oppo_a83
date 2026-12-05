@@ -13,6 +13,7 @@
 
 #include <linux/i2c.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/delay.h>
 #include <linux/string.h>
@@ -376,6 +377,16 @@ EXPORT_SYMBOL(mt65xx_leds_brightness_set);
 int backlight_brightness_set(int level)
 {
 	struct cust_mt65xx_led *cust_led_list = mt_get_cust_led_list();
+	struct cust_mt65xx_led *lcd;
+
+	if (!cust_led_list)
+		return -ENODEV;
+
+	lcd = &cust_led_list[MT65XX_LED_TYPE_LCD];
+	if (lcd->mode == MT65XX_LED_MODE_CUST_LCM &&
+	    of_machine_is_compatible("oppo,a83"))
+		return mt65xx_led_set_cust(lcd, clamp(level, 0, 2047));
+
 
 	if (level > ((1 << MT_LED_INTERNAL_LEVEL_BIT_CNT) - 1))
 		level = ((1 << MT_LED_INTERNAL_LEVEL_BIT_CNT) - 1);

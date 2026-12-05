@@ -1780,11 +1780,11 @@ void _cmdq_start_trigger_loop(void)
 
 void _cmdq_stop_trigger_loop(void)
 {
-	int ret = 0;
+	/* Shutdown can run before display init has created the trigger loop. */
+	if (!pgc->cmdq_handle_trigger)
+		return;
 
-	/* this should be called only once because trigger loop will nevet stop
-	 */
-	ret = cmdqRecStopLoop(pgc->cmdq_handle_trigger);
+	cmdqRecStopLoop(pgc->cmdq_handle_trigger);
 	DISPDBG("primary display STOP cmdq trigger loop finished\n");
 }
 

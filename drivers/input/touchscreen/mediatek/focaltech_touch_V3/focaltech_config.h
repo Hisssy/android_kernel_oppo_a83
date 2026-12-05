@@ -116,7 +116,7 @@
 /*
  * choose your ic chip type of focaltech
  */
-#define FTS_CHIP_TYPE   _FT5436
+#define FTS_CHIP_TYPE   _FT8006P
 
 /******************* Enables *********************/
 /*********** 1 to enable, 0 to disable ***********/
@@ -161,13 +161,7 @@
  * Glove mode enable
  * 1: enable, 0:disable(default)
  */
- /*prize Added glove mode control macro-yaozhipeng-20190718-start*/
-#if defined(CONFIG_PRIZE_SMART_COVER_COMMON_NODE)
-#define FTS_GLOVE_EN                            1
-#else
 #define FTS_GLOVE_EN                            0
-#endif
- /*prize Added glove mode control macro-yaozhipeng-20190718-end*/
 /*
  * cover enable
  * 1: enable, 0:disable(default)
@@ -195,7 +189,7 @@
  * enable it when customer need control TP power
  * default: disable
  */
-#define FTS_POWER_SOURCE_CUST_EN                1
+#define FTS_POWER_SOURCE_CUST_EN                0
 
 /****************************************************/
 
@@ -235,7 +229,7 @@
  * define your own fw_file, the sample one to be replaced is invalid
  * NOTE: if FTS_GET_VENDOR_ID_NUM > 1, it's the fw corresponding with FTS_VENDOR_ID
  */
-#define FTS_UPGRADE_FW_FILE                      "include/firmware/FT5446_HLT_KB_K607(CCF11309)_V16_D01_20190418_app.i"
+#define FTS_UPGRADE_FW_FILE                      "include/firmware/fw_sample.i"
 
 /*
  * if FTS_GET_VENDOR_ID_NUM >= 2, fw corrsponding with FTS_VENDOR_ID2

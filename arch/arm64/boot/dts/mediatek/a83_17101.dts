@@ -7,10 +7,19 @@
 #include "mt6763.dts"
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/interrupt-controller/irq.h>
 
 / {
 	compatible = "oppo,a83", "mediatek,mt6763";
 	model = "OPPO A83 (17101)";
+
+	lcd-backlight {
+		compatible = "mediatek,lcd-backlight";
+		/* MT65XX_LED_MODE_CUST_LCM routes to the panel's LM3697. */
+		led_mode = <4>;
+		data = <0>;
+		pwm_config = <0 0 0 0 0>;
+	};
 
 	volume-keys {
 		compatible = "gpio-keys";
@@ -100,6 +109,14 @@
 			pins = <PINMUX_GPIO3__FUNC_GPIO3>;
 			slew-rate = <1>;
 			output-low;
+		};
+	};
+
+	a83_ft8006_irq: ft8006-irq {
+		pins {
+			pinmux = <PINMUX_GPIO1__FUNC_GPIO1>;
+			bias-pull-up;
+			input-enable;
 		};
 	};
 
@@ -203,11 +220,27 @@
 	pinctrl-0 = <&a83_usb_switch>;
 };
 
+&touch {
+	tpd-resolution = <720 1440>;
+	tpd-max-touch-num = <10>;
+};
+
 &i2c0 {
 	#address-cells = <1>;
 	#size-cells = <0>;
 	clock-frequency = <400000>;
 	mediatek,use-open-drain;
+
+	touchscreen@38 {
+		compatible = "focal-ft8006";
+		reg = <0x38>;
+		interrupt-parent = <&pio>;
+		interrupts = <1 IRQ_TYPE_EDGE_FALLING 1 0>;
+		reset-gpio = <&pio 7 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&a83_ft8006_irq>;
+		touchpanel,max-num-support = <10>;
+	};
 
 	backlight@36 {
 		compatible = "mediatek,i2c_bl_lm3697";

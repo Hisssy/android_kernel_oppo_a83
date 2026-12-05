@@ -117,6 +117,8 @@ struct fts_ts_data {
     spinlock_t irq_lock;
     struct mutex report_mutex;
     int irq;
+    int reset_gpio;
+    bool ft8006;
     bool suspended;
     bool fw_loading;
     bool irq_disabled;
