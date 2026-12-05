@@ -390,7 +390,8 @@ static long ion_sys_cache_sync(struct ion_client *client,
 	case ION_CACHE_INVALID_ALL:
 	case ION_CACHE_FLUSH_ALL:
 #endif
-		if (sync_size == 0 || sync_va == 0) {
+		if (sync_size == 0 || sync_va == 0 ||
+		    IS_ENABLED(CONFIG_MTK_IMGSENSOR_A83)) {
 			/* whole buffer cache sync
 			 * get sync_va and sync_size here
 			 */

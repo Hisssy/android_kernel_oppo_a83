@@ -156,8 +156,7 @@ static imgsensor_info_struct imgsensor_info = {
 	.mclk = 24,
 	.mipi_lane_num = SENSOR_MIPI_4_LANE,
 	//prize fengshangdong modify at 20181030
-	//.i2c_addr_table = {0x20, 0xff},
-	.i2c_addr_table = {0x5A, 0xff},
+	.i2c_addr_table = {0x20, 0x5A, 0xff},
 	//prize end
 	.i2c_speed = 400,
 };

@@ -25,6 +25,8 @@ struct GPIO_PINCTRL gpio_pinctrl_list[GPIO_CTRL_STATE_MAX_NUM] = {
 	{"cam0_vcamd_off"},
 	{NULL},
 	{NULL},
+	{NULL},
+	{NULL},
 	/* Sub */
 	{"cam1_pnd1"},
 	{"cam1_pnd0"},
@@ -34,8 +36,6 @@ struct GPIO_PINCTRL gpio_pinctrl_list[GPIO_CTRL_STATE_MAX_NUM] = {
 	{"cam1_vcama_off"},
 	{"cam1_vcamd_on"},
 	{"cam1_vcamd_off"},
-	{NULL},
-	{NULL},
 	/* Main2 */
 	{"cam2_pnd1"},
 	{"cam2_pnd0"},
@@ -89,7 +89,7 @@ static enum IMGSENSOR_RETURN gpio_init(void *pinstance)
 	pgpio->ppinctrl = devm_pinctrl_get(&pplatform_dev->dev);
 	if (IS_ERR(pgpio->ppinctrl)) {
 		dev_err(&pplatform_dev->dev, "Cannot find camera pinctrl!");
-		ret = IMGSENSOR_RETURN_ERROR;
+		return IMGSENSOR_RETURN_ERROR;
 	}
 	
 	/*zhengjiang.zhu@prize.Camera.Driver  2018/11/16  end for af en*/

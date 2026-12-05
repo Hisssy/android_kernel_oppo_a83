@@ -23,7 +23,11 @@ static const int regulator_voltage[] = {
 
 struct REGULATOR_CTRL regulator_control[REGULATOR_TYPE_MAX_NUM] = {
 	{"vcama"},       {"vcamd"},	{"vcamio"},     {"vcamaf"},
+#ifdef CONFIG_MTK_IMGSENSOR_A83
+	{"vcama"},       {"vcamd"},	{"vcamio"},     {"vcama_main2"},
+#else
 	{"vcama_sub"},   {"vcamd_sub"},    {"vcamio_sub"}, {"vcama_main2"},
+#endif
 	{"vcamd_main2"}, {"vcamio_main2"}, {"vcama_sub2"}, {"vcamd_sub2"},
 	{"vcamio_sub2"}
 };
@@ -127,9 +131,9 @@ regulator_set(void *pinstance, enum IMGSENSOR_SENSOR_IDX sensor_idx,
 	enum REGULATOR_TYPE reg_type_offset;
 	atomic_t *enable_cnt;
 
-	if ((sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN &&
-	     pin > IMGSENSOR_HW_PIN_AFVDD) ||
-	    pin > IMGSENSOR_HW_PIN_DOVDD || pin < IMGSENSOR_HW_PIN_AVDD ||
+	if (pin > (IS_ENABLED(CONFIG_MTK_IMGSENSOR_A83) ?
+		   IMGSENSOR_HW_PIN_AFVDD : IMGSENSOR_HW_PIN_DOVDD) ||
+	    pin < IMGSENSOR_HW_PIN_AVDD ||
 	    pin_state < IMGSENSOR_HW_PIN_STATE_LEVEL_0 ||
 	    pin_state > IMGSENSOR_HW_PIN_STATE_LEVEL_2800)
 		return IMGSENSOR_RETURN_ERROR;
@@ -149,7 +153,7 @@ regulator_set(void *pinstance, enum IMGSENSOR_SENSOR_IDX sensor_idx,
 	    preg->enable_cnt + (reg_type_offset + pin - IMGSENSOR_HW_PIN_AVDD);
 
 	//prize-modify-pengzhipeng-201905-start
-	if(pin == DVDD)
+	if (!IS_ENABLED(CONFIG_MTK_IMGSENSOR_A83) && pin == DVDD)
 	{
 		regulator_init(pinstance);
 	}

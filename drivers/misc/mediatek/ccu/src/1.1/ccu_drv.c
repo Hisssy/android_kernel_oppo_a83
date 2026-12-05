@@ -597,9 +597,14 @@ static long ccu_ioctl(struct file *flip, unsigned int cmd, unsigned long arg)
 
 	LOG_DBG("ccu_ioctl+, cmd:%d\n", cmd);
 
-	if ((cmd != CCU_IOCTL_SET_POWER) &&
-		(cmd != CCU_IOCTL_FLUSH_LOG) &&
-		(cmd != CCU_IOCTL_WAIT_IRQ)) {
+	/* A.40 queries sensor metadata before loading and powering CCU. */
+	if (IS_ENABLED(CONFIG_MTK_IMGSENSOR_A83) ?
+	    (cmd == CCU_IOCTL_ENQUE_COMMAND || cmd == CCU_IOCTL_DEQUE_COMMAND ||
+	     cmd == CCU_IOCTL_WAIT_IRQ || cmd == CCU_IOCTL_SEND_CMD ||
+	     cmd == CCU_READ_REGISTER) :
+	    ((cmd != CCU_IOCTL_SET_POWER) &&
+	     (cmd != CCU_IOCTL_FLUSH_LOG) &&
+	     (cmd != CCU_IOCTL_WAIT_IRQ))) {
 		ret = ccu_query_power_status();
 		if (ret == 0) {
 			LOG_WARN("ccuk: ioctl without powered on\n");
@@ -941,6 +946,7 @@ static long ccu_ioctl(struct file *flip, unsigned int cmd, unsigned long arg)
 				}
 			}
 
+#ifndef CONFIG_MTK_IMGSENSOR_A83
 			if (sensor_names[3] != NULL) {
 				ret = copy_to_user(
 					((char *)arg+SENSOR_NAME_MAX_LEN*3),
@@ -952,11 +958,31 @@ static long ccu_ioctl(struct file *flip, unsigned int cmd, unsigned long arg)
 					break;
 				}
 			}
+#endif
 
 			#undef SENSOR_NAME_MAX_LEN
 			break;
 	}
 
+#ifdef CONFIG_MTK_IMGSENSOR_A83
+	case CCU_IOCTL_GET_PLATFORM_INFO:
+		{
+			/* ColorOS encodes an int in the ioctl, but reads 16 u32s. */
+			const u32 info[] = {
+				ccu_hw_base, CCU_HW_OFFSET,
+				CCU_PMEM_BASE, CCU_PMEM_SIZE,
+				CCU_DMEM_BASE, CCU_DMEM_SIZE, CCU_DMEM_OFFSET,
+				CCU_LOG_BASE, CCU_LOG_SIZE, CCU_HW_DUMP_SIZE,
+				CCU_CAMSYS_BASE, CCU_CAMSYS_SIZE,
+				CCU_N3D_A_BASE, CCU_N3D_A_SIZE,
+				CCU_SENSOR_PM_SIZE, CCU_SENSOR_DM_SIZE,
+			};
+
+			if (copy_to_user((void __user *)arg, info, sizeof(info)))
+				ret = -EFAULT;
+			break;
+		}
+#endif
 	case CCU_READ_REGISTER:
 		{
 			int regToRead = (int)arg;

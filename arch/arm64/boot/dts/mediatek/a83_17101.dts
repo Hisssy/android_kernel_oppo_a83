@@ -506,6 +506,203 @@
 	pinctrl-0 = <&a83_sim_pins>;
 };
 
+&pio {
+	a83_cam_default: cam-default {};
+
+	a83_cam0_rst0: cam0-rst0 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO101__FUNC_GPIO101>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+
+	a83_cam0_rst1: cam0-rst1 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO101__FUNC_GPIO101>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+
+	a83_cam0_pnd0: cam0-pnd0 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO97__FUNC_GPIO97>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+
+	a83_cam0_pnd1: cam0-pnd1 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO97__FUNC_GPIO97>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+
+	a83_cam1_rst0: cam1-rst0 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO102__FUNC_GPIO102>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+
+	a83_cam1_rst1: cam1-rst1 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO102__FUNC_GPIO102>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+
+	a83_cam1_pnd0: cam1-pnd0 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO98__FUNC_GPIO98>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+
+	a83_cam1_pnd1: cam1-pnd1 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO98__FUNC_GPIO98>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+
+	a83_cam0_mclk_on: cam0-mclk-on {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO99__FUNC_CMMCLK0>;
+		};
+	};
+
+	a83_cam0_mclk_off: cam0-mclk-off {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO99__FUNC_GPIO99>;
+		};
+	};
+
+	a83_cam1_mclk_on: cam1-mclk-on {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO100__FUNC_CMMCLK1>;
+		};
+	};
+
+	a83_cam1_mclk_off: cam1-mclk-off {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO100__FUNC_GPIO100>;
+		};
+	};
+};
+
+&kd_camera_hw1 {
+	vcama-supply = <&mt_pmic_vcama_ldo_reg>;
+	vcamd-supply = <&mt_pmic_vcamd_ldo_reg>;
+	vcamio-supply = <&mt_pmic_vcamio_ldo_reg>;
+	vcamio_main2-supply = <&mt_pmic_vcamio_ldo_reg>;
+	vcamio_sub-supply = <&mt_pmic_vcamio_ldo_reg>;
+	vcama_main2-supply = <&mt_pmic_vcama_ldo_reg>;
+	vcama_sub-supply = <&mt_pmic_vcama_ldo_reg>;
+	vcamd_sub-supply = <&mt_pmic_vcamd_ldo_reg>;
+	vcamaf-supply = <&mt_pmic_vldo28_ldo_reg>;
+	vcamaf_main2-supply = <&mt_pmic_vldo28_ldo_reg>;
+	vcamaf_sub-supply = <&mt_pmic_vldo28_ldo_reg>;
+	pinctrl-names = "default",
+			"cam0_rst0", "cam0_rst1", "cam0_pnd0", "cam0_pnd1",
+			"cam1_rst0", "cam1_rst1", "cam1_pnd0", "cam1_pnd1",
+			"cam0_mclk_on", "cam0_mclk_off",
+			"cam1_mclk_on", "cam1_mclk_off";
+	pinctrl-0 = <&a83_cam_default>;
+	pinctrl-1 = <&a83_cam0_rst0>;
+	pinctrl-2 = <&a83_cam0_rst1>;
+	pinctrl-3 = <&a83_cam0_pnd0>;
+	pinctrl-4 = <&a83_cam0_pnd1>;
+	pinctrl-5 = <&a83_cam1_rst0>;
+	pinctrl-6 = <&a83_cam1_rst1>;
+	pinctrl-7 = <&a83_cam1_pnd0>;
+	pinctrl-8 = <&a83_cam1_pnd1>;
+	pinctrl-9 = <&a83_cam0_mclk_on>;
+	pinctrl-10 = <&a83_cam0_mclk_off>;
+	pinctrl-11 = <&a83_cam1_mclk_on>;
+	pinctrl-12 = <&a83_cam1_mclk_off>;
+	status = "okay";
+};
+
+/ {
+	flashlights-lm3642 {
+		compatible = "mediatek,flashlights_lm3642";
+		pinctrl-names = "default";
+		pinctrl-0 = <&a83_flash_hwen>;
+
+		rear {
+			type = <0>;
+			ct = <0>;
+			part = <0>;
+		};
+	};
+};
+
+&pio {
+	a83_flash_hwen: flash-hwen {
+		pins {
+			pinmux = <PINMUX_GPIO20__FUNC_GPIO20>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+};
+
+&i2c4 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <400000>;
+	mediatek,use-open-drain;
+
+	strobe@63 {
+		compatible = "mediatek,strobe_main";
+		reg = <0x63>;
+	};
+
+	camera_main@1a {
+		compatible = "mediatek,camera_main";
+		reg = <0x1a>;
+		status = "okay";
+	};
+
+	camera_main_af@0c {
+		compatible = "mediatek,camera_main_af";
+		reg = <0x0c>;
+		status = "okay";
+	};
+
+	camera_main_eeprom@1b {
+		compatible = "mediatek,camera_main_eeprom";
+		reg = <0x1b>;
+		status = "okay";
+	};
+
+	camera_sub@10 {
+		compatible = "mediatek,camera_sub";
+		reg = <0x10>;
+		status = "okay";
+	};
+
+	camera_sub_af@0c {
+		compatible = "mediatek,camera_sub_af";
+		reg = <0x0c>;
+		status = "okay";
+	};
+
+	camera_sub_eeprom@1c {
+		compatible = "mediatek,camera_sub_eeprom";
+		reg = <0x1c>;
+		status = "okay";
+	};
+};
+
 &i2c1 {
 	#address-cells = <1>;
 	#size-cells = <0>;

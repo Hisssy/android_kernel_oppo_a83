@@ -31,7 +31,11 @@ struct IMGSENSOR_HW_CFG imgsensor_custom_config[] = {
 	IMGSENSOR_I2C_DEV_0,
 	{
 	    {IMGSENSOR_HW_ID_MCLK, IMGSENSOR_HW_PIN_MCLK},
+#ifdef CONFIG_MTK_IMGSENSOR_A83
+	    {IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_AVDD},
+#else
 	    {IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_AVDD},
+#endif
 	    {IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DOVDD},
 	    {IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DVDD},
 	    {IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_AFVDD},
@@ -136,6 +140,24 @@ struct IMGSENSOR_HW_POWER_SEQ platform_power_sequence[] = {
 
 /* Legacy design */
 struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
+#ifdef CONFIG_MTK_IMGSENSOR_A83
+	{SENSOR_DRVNAME_OV13855_MIPI_RAW, {
+		{SensorMCLK, Vol_High, 0},
+		{DVDD, Vol_1200, 5},
+		{AVDD, Vol_2800, 1},
+		{DOVDD, Vol_1800, 1},
+		{AFVDD, Vol_2800, 1},
+		{RST, Vol_High, 2},
+	}},
+	{"S5K4H7_mipi_raw", {
+		{SensorMCLK, Vol_High, 0},
+		{AVDD, Vol_2800, 0},
+		{DOVDD, Vol_1800, 0},
+		{DVDD, Vol_1200, 0},
+		{RST, Vol_Low, 0},
+		{RST, Vol_High, 5},
+	}},
+#endif
 #if defined(OV16885_MIPI_RAW)
 	{
 		SENSOR_DRVNAME_OV16885_MIPI_RAW,

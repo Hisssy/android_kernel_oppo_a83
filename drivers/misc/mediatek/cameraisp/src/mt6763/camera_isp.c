@@ -4312,9 +4312,10 @@ static int ISP_ReadReg(struct ISP_REG_IO_STRUCT *pRegIo)
 	/*  */
 	struct ISP_REG_STRUCT reg;
 	/* unsigned int* pData = (unsigned int*)pRegIo->Data; */
-	struct ISP_REG_STRUCT *pData = (struct ISP_REG_STRUCT *)pRegIo->pData;
+	struct ISP_REG_STRUCT __user *pData = pRegIo->pData;
 
-	module = pData->module;
+	if (get_user(module, &pData->module))
+		return -EFAULT;
 
 	switch (module) {
 	case ISP_CAM_A_IDX:

@@ -55,6 +55,8 @@
 #define LM3642_ENABLE_STANDBY (0x00)
 #define LM3642_ENABLE_TORCH (0x02)
 #define LM3642_ENABLE_FLASH (0x03)
+#define LM3642_A83_OUTPUT_ENABLE BIT(5)
+#define LM3642_A83_HW_TIMEOUT 500
 
 #define LM3642_REG_FLAG (0x0B)
 
@@ -69,6 +71,7 @@ static struct work_struct lm3642_work;
 
 /* lm3642 revision */
 static int is_lm3642lt;
+static bool lm3642_a83;
 
 /* define usage count */
 static int use_count;
@@ -108,6 +111,12 @@ static const unsigned char lm3642lt_flash_level[LM3642_LEVEL_NUM] = {
 	0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F
 };
 
+/* Rear flash settings verified on the A.40 board. */
+static const u8 lm3642_a83_levels[] = {
+	0x10, 0x20, 0x30, 0x40, 0x02, 0x03, 0x04,
+	0x05, 0x06, 0x07, 0x08, 0x09, 0x0a,
+};
+
 static int lm3642_level = -1;
 
 static int lm3642_is_torch(int level)
@@ -120,6 +129,8 @@ static int lm3642_is_torch(int level)
 
 static int lm3642_verify_level(int level)
 {
+	if (lm3642_a83)
+		return clamp_t(int, level, 0, ARRAY_SIZE(lm3642_a83_levels) - 1);
 	if (level < 0)
 		level = 0;
 	else if (level >= LM3642_LEVEL_NUM)
@@ -170,6 +181,9 @@ static int lm3642_enable(void)
 		val = LM3642_ENABLE_FLASH;
 	}
 
+	if (lm3642_a83)
+		val |= LM3642_A83_OUTPUT_ENABLE;
+
 	return lm3642_write_reg(lm3642_i2c_client, reg, val);
 }
 
@@ -193,7 +207,9 @@ static int lm3642_set_level(int level)
 	lm3642_level = level;
 
 	reg = LM3642_REG_CURRENT_CONTROL;
-	if (is_lm3642lt)
+	if (lm3642_a83)
+		val = lm3642_a83_levels[level];
+	else if (is_lm3642lt)
 		val = lm3642lt_flash_level[level];
 	else
 		val = lm3642_flash_level[level];
@@ -219,6 +235,17 @@ int lm3642_init(void)
 	/* disable */
 	ret = lm3642_write_reg(lm3642_i2c_client, LM3642_REG_ENABLE,
 			LM3642_ENABLE_STANDBY);
+
+	if (ret)
+		return ret;
+
+	if (lm3642_a83) {
+		ret = lm3642_write_reg(lm3642_i2c_client,
+				LM3642_REG_FLASH_FEATURE, 0x04);
+		if (ret)
+			return ret;
+		return lm3642_set_level(0);
+	}
 
 	/* set flash ramp time and timeout */
 	ret = lm3642_write_reg(lm3642_i2c_client, LM3642_REG_FLASH_FEATURE,
@@ -303,7 +330,7 @@ static int lm3642_ioctl(unsigned int cmd, unsigned long arg)
 
 	case FLASH_IOC_GET_DUTY_NUMBER:
 		pr_debug("FLASH_IOC_GET_DUTY_NUMBER(%d)\n", channel);
-		fl_arg->arg = LM3642_LEVEL_NUM;
+		fl_arg->arg = lm3642_a83 ? ARRAY_SIZE(lm3642_a83_levels) : LM3642_LEVEL_NUM;
 		break;
 
 	case FLASH_IOC_GET_MAX_TORCH_DUTY:
@@ -320,7 +347,7 @@ static int lm3642_ioctl(unsigned int cmd, unsigned long arg)
 
 	case FLASH_IOC_GET_HW_TIMEOUT:
 		pr_debug("FLASH_IOC_GET_HW_TIMEOUT(%d)\n", channel);
-		fl_arg->arg = LM3642_HW_TIMEOUT;
+		fl_arg->arg = lm3642_a83 ? LM3642_A83_HW_TIMEOUT : LM3642_HW_TIMEOUT;
 		break;
 
 	case FLASH_IOC_GET_HW_FAULT:
@@ -557,6 +584,7 @@ static int lm3642_probe(struct platform_device *pdev)
 
 	pr_debug("Probe start.\n");
 
+	lm3642_a83 = of_machine_is_compatible("oppo,a83");
 	if (i2c_add_driver(&lm3642_i2c_driver)) {
 		pr_debug("Failed to add i2c driver.\n");
 		return -1;
@@ -581,7 +609,7 @@ static int lm3642_probe(struct platform_device *pdev)
 	/* init timer */
 	hrtimer_init(&lm3642_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	lm3642_timer.function = lm3642_timer_func;
-	lm3642_timeout_ms = 800;
+	lm3642_timeout_ms = lm3642_a83 ? LM3642_A83_HW_TIMEOUT : LM3642_HW_TIMEOUT;
 
 	/* clear usage count */
 	use_count = 0;

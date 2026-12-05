@@ -16,6 +16,8 @@
 
 #include <linux/compat.h>
 #include <linux/fs.h>
+#include <linux/of.h>
+#include <linux/sched.h>
 #include <linux/uaccess.h>
 
 #include "ion.h"
@@ -152,6 +154,21 @@ struct compat_ion_mm_data {
 		struct compat_ion_mm_get_iova_param get_phys_param;
 	};
 };
+
+static void __user *compat_ion_mm_payload(struct compat_ion_mm_data __user *data)
+{
+	char comm[TASK_COMM_LEN];
+
+	if (of_machine_is_compatible("oppo,a83")) {
+		get_task_comm(comm, current->group_leader);
+		/* A.40 camera, gralloc and codec clients use the unpadded union. */
+		if (!strcmp(comm, "cameraserver") || !strcmp(comm, "com.oppo.camera") ||
+		    !strcmp(comm, "mediaserver") || !strcmp(comm, "vtservice"))
+			return (char __user *)data + sizeof(data->mm_cmd);
+	}
+
+	return &data->config_buffer_param;
+}
 
 #define COMPAT_ION_IOC_ALLOC	_IOWR(ION_IOC_MAGIC, 0, \
 				      struct compat_ion_allocation_data)
@@ -443,6 +460,7 @@ static int compat_put_ion_mm_buf_debug_info(
 static int compat_get_ion_mm_data(struct compat_ion_mm_data *data32,
 				  struct ion_mm_data *data)
 {
+	void __user *payload = compat_ion_mm_payload(data32);
 	compat_uint_t mm_cmd;
 
 	int err;
@@ -455,7 +473,7 @@ static int compat_get_ion_mm_data(struct compat_ion_mm_data *data32,
 	case ION_MM_CONFIG_BUFFER_EXT:
 	{
 		err |= compat_get_ion_mm_config_buffer_param(
-			&data32->config_buffer_param,
+			payload,
 			&data->config_buffer_param);
 		break;
 	}
@@ -463,28 +481,28 @@ static int compat_get_ion_mm_data(struct compat_ion_mm_data *data32,
 	case ION_MM_GET_IOVA_EXT:
 	{
 		err |= compat_get_ion_iova_param(
-			&data32->get_phys_param,
+			payload,
 			&data->get_phys_param);
 		break;
 	}
 	case ION_MM_SET_DEBUG_INFO:
 	{
 		err |= compat_get_ion_mm_buf_debug_info_set(
-			&data32->buf_debug_info_param,
+			payload,
 			&data->buf_debug_info_param);
 		break;
 	}
 	case ION_MM_GET_DEBUG_INFO:
 	{
 		err |= compat_get_ion_mm_buf_debug_info(
-			&data32->buf_debug_info_param,
+			payload,
 			&data->buf_debug_info_param);
 		break;
 	}
 	case ION_MM_ACQ_CACHE_POOL:
 	case ION_MM_QRY_CACHE_POOL:
 	{
-		err |= compat_get_ion_mm_pool_info(&data32->pool_info_param,
+		err |= compat_get_ion_mm_pool_info(payload,
 						   &data->pool_info_param);
 		break;
 	}
@@ -496,6 +514,7 @@ static int compat_get_ion_mm_data(struct compat_ion_mm_data *data32,
 static int compat_put_ion_mm_data(struct compat_ion_mm_data *data32,
 				  struct ion_mm_data *data)
 {
+	void __user *payload = compat_ion_mm_payload(data32);
 	compat_uint_t mm_cmd;
 
 	int err = 0;
@@ -507,7 +526,7 @@ static int compat_put_ion_mm_data(struct compat_ion_mm_data *data32,
 	case ION_MM_GET_DEBUG_INFO:
 	{
 		err |= compat_put_ion_mm_buf_debug_info(
-			&data32->buf_debug_info_param,
+			payload,
 			&data->buf_debug_info_param);
 		break;
 	}
@@ -515,14 +534,14 @@ static int compat_put_ion_mm_data(struct compat_ion_mm_data *data32,
 	case ION_MM_GET_IOVA_EXT:
 	{
 		err |= compat_put_ion_iova_param(
-			&data32->get_phys_param,
+			payload,
 			&data->get_phys_param);
 		break;
 	}
 	case ION_MM_ACQ_CACHE_POOL:
 	case ION_MM_QRY_CACHE_POOL:
 	{
-		err |= compat_put_ion_mm_pool_info(&data32->pool_info_param,
+		err |= compat_put_ion_mm_pool_info(payload,
 						   &data->pool_info_param);
 		break;
 	}

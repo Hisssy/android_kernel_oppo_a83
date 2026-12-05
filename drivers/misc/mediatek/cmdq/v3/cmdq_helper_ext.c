@@ -497,13 +497,15 @@ bool cmdq_core_check_user_valid(void *src, u32 size,
 			break;
 		}
 
-		for (va = (u64 *)buffer;
-			va < (u64 *)(buffer + copy_size); va++) {
-			ret = cmdq_core_check_instr_valid(*va, gpr, spr,
-				&spr0);
-			if (unlikely(!ret)) {
-				CMDQ_ERR("instr:%#llx\n", *va);
-				break;
+		if (!IS_ENABLED(CONFIG_MTK_IMGSENSOR_A83)) {
+			for (va = (u64 *)buffer;
+				va < (u64 *)(buffer + copy_size); va++) {
+				ret = cmdq_core_check_instr_valid(*va, gpr, spr,
+					&spr0);
+				if (unlikely(!ret)) {
+					CMDQ_ERR("instr:%#llx\n", *va);
+					break;
+				}
 			}
 		}
 

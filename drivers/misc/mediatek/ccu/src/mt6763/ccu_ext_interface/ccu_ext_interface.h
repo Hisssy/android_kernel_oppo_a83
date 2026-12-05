@@ -81,7 +81,11 @@ enum ccu_msg_id {
 		MSG_CCU_ACK_AF_SET_HW_REG,
 		MSG_CCU_ACK_AF_STOP,
 		/*APMCU Task*/
+#ifdef CONFIG_MTK_IMGSENSOR_A83
+		MSG_TO_APMCU_FLUSH_LOG = 31,
+#else
 		MSG_TO_APMCU_FLUSH_LOG,/*31*/
+#endif
 		MSG_TO_APMCU_CCU_ASSERT,
 		MSG_TO_APMCU_CCU_WARNING,
 		MSG_TO_APMCU_CAM_A_AFO_i,
@@ -95,11 +99,13 @@ enum ccu_tg_info {
 	CAM_CCU_TG_MAX
 };
 
-struct ccu_msg_t { /*16bytes*/
+struct ccu_msg_t {
 		enum ccu_msg_id msg_id;
 		 MUINT32 in_data_ptr;
 		 MUINT32 out_data_ptr;
+#ifndef CONFIG_MTK_IMGSENSOR_A83
 		enum ccu_tg_info tg_info;
+#endif
 };
 
 /********************************************************************
