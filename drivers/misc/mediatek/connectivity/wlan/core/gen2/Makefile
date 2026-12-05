@@ -158,7 +158,12 @@ MODULE_NAME := wlan_drv_gen2
 #obj-$(CONFIG_MTK_COMBO_WIFI) += $(MODULE_NAME).o
 
 #if CONFIG_MTK_COMBO_WIFI=m ==> obj-m means ko module, not build in obj-y
+ifeq ($(CONFIG_MTK_A83_WLAN_BUILT_IN),y)
+obj-y += $(MODULE_NAME).o
+ccflags-y += -D MTK_WCN_BUILT_IN_DRIVER
+else
 obj-m += $(MODULE_NAME).o
+endif
 
 # ---------------------------------------------------
 # Directory List

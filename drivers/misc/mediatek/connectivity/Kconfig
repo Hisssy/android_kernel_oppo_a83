@@ -370,3 +370,11 @@ config MTK_CONNSYS_DEDICATED_LOG_PATH
 	     (by EMI or other specific path)
 	  2. The scope may include (but not limited) Wi-Fi firmware log,
 	     BT firmware log, GPS firmware log etc.
+
+
+config MTK_A83_WLAN_BUILT_IN
+	bool "Build the A83 MT6763 WLAN stack into the kernel"
+	depends on MTK_COMBO=y && MTK_COMBO_WIFI=y && MTK_COMBO_CHIP_CONSYS_6763
+	help
+	  Build WMT, the WLAN control device, and Gen2 into the boot image
+	  for the A83 stock connectivity loader.

@@ -85,9 +85,12 @@ endif
 
 ###############################################################################
 MODULE_NAME := wmt_drv
-ifeq ($(CONFIG_WLAN_DRV_BUILD_IN),y)
+ifneq ($(filter y,$(CONFIG_WLAN_DRV_BUILD_IN) $(CONFIG_MTK_A83_WLAN_BUILT_IN)),)
 $(warning $(MODULE_NAME) build-in boot.img)
 obj-y += $(MODULE_NAME).o
+ifeq ($(CONFIG_MTK_A83_WLAN_BUILT_IN),y)
+ccflags-y += -D MTK_WCN_REMOVE_KERNEL_MODULE
+endif
 else
 $(warning $(MODULE_NAME) is kernel module)
 obj-m += $(MODULE_NAME).o
