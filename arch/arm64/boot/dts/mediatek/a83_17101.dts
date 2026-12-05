@@ -331,3 +331,66 @@
 	/delete-property/ enable_type_c;
 	/delete-property/ enable_dynamic_mivr;
 };
+
+/* Match A.40: reset both SIM supplies before modem initialization. */
+&mt_pmic_vsim1_ldo_reg {
+	regulator-default-on = <1>;
+};
+
+&mt_pmic_vsim2_ldo_reg {
+	regulator-default-on = <1>;
+};
+
+&gpio_usage_mapping {
+	GPIO_SIM2_SIO = <&pio 35 GPIO_ACTIVE_HIGH>;
+	GPIO_SIM2_SRST = <&pio 36 GPIO_ACTIVE_HIGH>;
+	GPIO_SIM2_SCLK = <&pio 37 GPIO_ACTIVE_HIGH>;
+	GPIO_SIM1_SCLK = <&pio 38 GPIO_ACTIVE_HIGH>;
+	GPIO_SIM1_SRST = <&pio 39 GPIO_ACTIVE_HIGH>;
+	GPIO_SIM1_SIO = <&pio 40 GPIO_ACTIVE_HIGH>;
+	GPIO_SIM2_HOT_PLUG = <&pio 46 GPIO_ACTIVE_HIGH>;
+	GPIO_SIM1_HOT_PLUG = <&pio 47 GPIO_ACTIVE_HIGH>;
+};
+
+&eintc {
+	/* Raw A.40 modem RPC attributes, interpreted by CCCI. */
+	sim1-hotplug {
+		compatible = "mediatek,MD1_SIM1_HOT_PLUG_EINT-eint";
+		interrupts = <0 IRQ_TYPE_LEVEL_LOW>;
+		debounce = <0 100000>;
+		dedicated = <0 0>;
+		src_pin = <0 1>;
+		sockettype = <0 0>;
+		status = "okay";
+	};
+};
+
+&pio {
+	a83_sim_pins: sim-default {
+		pins-sio {
+			pinmux = <PINMUX_GPIO35__FUNC_MD1_SIM2_SIO>,
+				 <PINMUX_GPIO40__FUNC_MD1_SIM1_SIO>;
+			bias-pull-up;
+			input-enable;
+		};
+
+		pins-clk-rst {
+			pinmux = <PINMUX_GPIO36__FUNC_MD1_SIM2_SRST>,
+				 <PINMUX_GPIO37__FUNC_MD1_SIM2_SCLK>,
+				 <PINMUX_GPIO38__FUNC_MD1_SIM1_SCLK>,
+				 <PINMUX_GPIO39__FUNC_MD1_SIM1_SRST>;
+			bias-pull-down;
+		};
+
+		pins-hotplug {
+			pinmux = <PINMUX_GPIO47__FUNC_MD_INT1_C2K_UIM0_HOT_PLUG>;
+			bias-pull-up;
+			input-enable;
+		};
+	};
+};
+
+&mdcldma {
+	pinctrl-names = "default";
+	pinctrl-0 = <&a83_sim_pins>;
+};

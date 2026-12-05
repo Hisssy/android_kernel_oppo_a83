@@ -11,6 +11,7 @@
  * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
+#include <linux/of.h>
 #include <linux/list.h>
 #include <linux/device.h>
 #include <linux/module.h>
@@ -70,6 +71,28 @@ struct ccci_smem_region md1_6293_noncacheable_fat[] = {
 {SMEM_USER_RAW_PHY_CAP,	(1*1024+448)*1024, 0*1024*1024, SMF_NCLR_FIRST, },
 {SMEM_USER_MAX, }, /* tail guard */
 };
+#if (MD_GENERATION == 6293)
+/* A.40 MD1 firmware uses these offsets in the non-cacheable bank. */
+static struct ccci_smem_region a83_md1_noncacheable[] = {
+	{ SMEM_USER_RAW_MDCCCI_DBG,	0x000000, 0x00800, 0 },
+	{ SMEM_USER_RAW_MDSS_DBG,	0x000800, 0x02800, 0 },
+	{ SMEM_USER_RAW_RESERVED,	0x003000, 0x0b800, 0 },
+	{ SMEM_USER_RAW_RUNTIME_DATA,	0x00e800, 0x01000, 0 },
+	{ SMEM_USER_RAW_FORCE_ASSERT,	0x00f800, 0x00400, 0 },
+	{ SMEM_USER_RAW_DBM,		0x010000 - DBM_S, DBM_S, 0 },
+	{ SMEM_USER_CCISM_SCP,		0x010000, 0x08000, 0 },
+	{ SMEM_USER_RAW_CCB_CTRL,	0x018000, 0x01000, SMF_NCLR_FIRST },
+	{ SMEM_USER_RAW_NETD,		0x019000, 0x01000, 0 },
+	{ SMEM_USER_RAW_USB,		0x01a000, 0x01000, 0 },
+	{ SMEM_USER_RAW_AUDIO,		0x01b000, 0x0d000, SMF_NCLR_FIRST },
+	{ SMEM_USER_CCISM_MCU,		0x028000, 0x9a800, 0 },
+	{ SMEM_USER_CCISM_MCU_EXP,	0x0c2800, 0x42400, 0 },
+	{ SMEM_USER_RAW_LWA,		0x200000, 0, 0 },
+	{ SMEM_USER_RAW_MD_CONSYS,	0x200000, 0, 0 },
+	{ SMEM_USER_RAW_PHY_CAP,		0x200000, 0, SMF_NCLR_FIRST },
+	{ SMEM_USER_MAX },
+};
+#endif
 #define CCB_CACHE_MIN_SIZE    (2 * 1024 * 1024)
 struct ccci_smem_region md1_6293_cacheable[] = {
 /*
@@ -565,22 +588,25 @@ void ccci_md_config(struct ccci_modem *md)
 	md_bank4_cacheable_total_size
 		= md->mem_layout.md_bank4_cacheable_total.size;
 	if (md->index == MD_SYS1) {
-		md->mem_layout.md_bank4_noncacheable
-			= md1_6293_noncacheable_fat;
+		struct ccci_smem_region *regions = md1_6293_noncacheable_fat;
+
+		if (of_machine_is_compatible("oppo,a83"))
+			regions = a83_md1_noncacheable;
+
+		md->mem_layout.md_bank4_noncacheable = regions;
 		md->mem_layout.md_bank4_cacheable
 			= md1_6293_cacheable;
 
 		/* Runtime adjust md_phy_capture size */
 		smem_dfd_size = get_md_smem_dfd_size(MD_SYS1);
-		for (i = 0; i < (sizeof(md1_6293_noncacheable_fat)/
-			sizeof(struct ccci_smem_region)); i++) {
+		for (i = 0; regions[i].id != SMEM_USER_MAX; i++) {
 
 			if (offset_adjust_flag == 1)
-				md1_6293_noncacheable_fat[i].offset =
-				md1_6293_noncacheable_fat[i-1].offset
-				+ md1_6293_noncacheable_fat[i-1].size;
+				regions[i].offset =
+				regions[i-1].offset
+				+ regions[i-1].size;
 
-			smem_region = &md1_6293_noncacheable_fat[i];
+			smem_region = &regions[i];
 			if (smem_region->id == SMEM_USER_RAW_DFD &&
 				smem_dfd_size > -1 &&
 				smem_dfd_size != smem_region->size) {
@@ -592,18 +618,18 @@ void ccci_md_config(struct ccci_modem *md)
 					smem_region->size);
 			}
 
-			if (md1_6293_noncacheable_fat[i].id ==
+			if (regions[i].id ==
 				SMEM_USER_RAW_PHY_CAP) {
 				offset_adjust_flag = 1;
-				md1_6293_noncacheable_fat[i].size =
+				regions[i].size =
 					get_md_resv_phy_cap_size(MD_SYS1);
 				CCCI_BOOTUP_LOG(md->index, TAG,
 				"PHY size:%d\n",
-				md1_6293_noncacheable_fat[i].size);
+				regions[i].size);
 			}
-			if (md1_6293_noncacheable_fat[i].id ==
+			if (regions[i].id ==
 				SMEM_USER_RAW_UDC_DATA) {
-				md1_6293_noncacheable_fat[i].size =
+				regions[i].size =
 					udc_noncache_size;
 				offset_adjust_flag = 1;
 			}
