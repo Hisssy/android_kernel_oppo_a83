@@ -233,7 +233,7 @@ setCurr_HWLockSlot_Thread_ID(struct VAL_VCODEC_THREAD_ID_T a_prVcodecThreadID,
 	{
 		pr_debug(
 			"[VCODEC][ERROR] %s All %d Slots unavaliable\n",
-				  VCODEC_MULTIPLE_INSTANCE_NUM);
+				  __func__, VCODEC_MULTIPLE_INSTANCE_NUM);
 		oal_hw_context[0].u4VCodecThreadNum =
 		    a_prVcodecThreadID.u4VCodecThreadNum;
 		for (i = 0; i < oal_hw_context[0].u4VCodecThreadNum; i++) {

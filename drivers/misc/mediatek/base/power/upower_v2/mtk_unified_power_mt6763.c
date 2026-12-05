@@ -214,7 +214,7 @@ static void upower_scale_l_cap(void)
 	tbl = upower_tbl_infos[UPOWER_BANK_L].p_upower_tbl;
 	temp = tbl->row[UPOWER_OPP_NUM - 1].cap;
 	ratio = ((max_cap * 1000) + (temp - 1)) / temp;
-	upower_error("scale ratio = %d, orig cap = %d\n", ratio, temp);
+	upower_error("scale ratio = %d, orig cap = %llu\n", ratio, temp);
 
 	/* if L opp0's cap is 1024, no need to scale cap anymore */
 	if (temp == 1024)

@@ -13,6 +13,8 @@
 # See http://www.gnu.org/licenses/gpl-2.0.html for more details.	
 
 import os, sys
+reload(sys)
+sys.setdefaultencoding('utf-8')
 import getopt
 import traceback
 import subprocess

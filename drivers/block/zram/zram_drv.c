@@ -344,7 +344,7 @@ static ssize_t idle_percent_show(struct device *dev,
 	}
 	up_read(&zram->init_lock);
 
-	return scnprintf(buf, PAGE_SIZE, "%u\n", idle_num * 100 / nr_pages);
+	return scnprintf(buf, PAGE_SIZE, "%lu\n", idle_num * 100 / nr_pages);
 }
 
 #ifdef CONFIG_ZRAM_WRITEBACK
