@@ -433,6 +433,7 @@ struct msdc_host {
 	struct clk              *aes_clk_ctl;
 	struct clk              *hclk_ctl;
 	struct delayed_work	work_init; /* for init mmc_host */
+	unsigned long		emmc_ready_deadline;
 	struct delayed_work	work_sdio; /* for DVFS kickoff */
 	struct platform_device  *pdev;
 

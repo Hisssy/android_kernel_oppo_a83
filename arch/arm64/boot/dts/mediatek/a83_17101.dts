@@ -63,9 +63,33 @@
 	status = "okay";
 };
 
-/* The A83 SD slot has a different detect and power setup from the BSP. */
+/* A83 uses GPIO 24 for SD card detect (active high) and GPIO 90 for slot power. */
 &msdc1 {
-	status = "disabled";
+	cd_level = /bits/ 8 <1>;
+	cd-gpios = <&pio 24 0>;
+	pinctrl-names = "msdc1_on", "msdc1_off";
+	pinctrl-0 = <&a83_msdc1_on>;
+	pinctrl-1 = <&a83_msdc1_off>;
+	status = "okay";
+};
+
+&msdc1_ins {
+	interrupt-parent = <&eintc>;
+	interrupts = <24 8>;
+	debounce = <24 1000>;
+	status = "okay";
+};
+
+&msdc1_pins_default {
+	pins_cmd {
+		drive-strength = /bits/ 8 <5>;
+	};
+};
+
+&msdc1_pins_sdr104 {
+	pins_clk {
+		drive-strength = /bits/ 8 <7>;
+	};
 };
 
 &audgpio {
@@ -82,7 +106,51 @@
 	status = "okay";
 };
 
+&apuart0 {
+	pinctrl-names = "uart0_gpio_default",
+			"uart0_rx_set",
+			"uart0_rx_clear",
+			"uart0_tx_set",
+			"uart0_tx_clear";
+	pinctrl-0 = <&uart0_gpio_def_cfg>;
+	pinctrl-1 = <&uart0_rx_set_cfg>;
+	pinctrl-2 = <&uart0_rx_clr_cfg>;
+	pinctrl-3 = <&uart0_tx_set_cfg>;
+	pinctrl-4 = <&uart0_tx_clr_cfg>;
+	status = "okay";
+};
+
 &pio {
+	uart0_gpio_def_cfg: uart0-gpio-default {};
+
+	uart0_rx_set_cfg: uart0-rx-set {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO95__FUNC_URXD0>;
+		};
+	};
+
+	uart0_rx_clr_cfg: uart0-rx-clear {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO95__FUNC_GPIO95>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+
+	uart0_tx_set_cfg: uart0-tx-set {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO96__FUNC_UTXD0>;
+		};
+	};
+
+	uart0_tx_clr_cfg: uart0-tx-clear {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO96__FUNC_GPIO96>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+
 	a83_volume_default: volume-default {
 		pins {
 			pinmux = <PINMUX_GPIO92__FUNC_GPIO92 PINMUX_GPIO94__FUNC_GPIO94>;
@@ -142,6 +210,22 @@
 	a83_usb_switch: usb-switch {
 		pins {
 			pinmux = <PINMUX_GPIO3__FUNC_GPIO3>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+
+	a83_msdc1_on: msdc1-on {
+		pins {
+			pinmux = <PINMUX_GPIO90__FUNC_GPIO90>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+
+	a83_msdc1_off: msdc1-off {
+		pins {
+			pinmux = <PINMUX_GPIO90__FUNC_GPIO90>;
 			slew-rate = <1>;
 			output-low;
 		};

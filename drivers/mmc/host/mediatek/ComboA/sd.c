@@ -40,6 +40,9 @@
 #include <mt-plat/mtk_lpae.h>
 #include <linux/seq_file.h>
 #include <linux/pm_runtime.h>
+#include <linux/genhd.h>
+#include <linux/jiffies.h>
+#include <linux/of.h>
 
 #include "mtk_sd.h"
 #include <mmc/core/core.h>
@@ -5249,6 +5252,12 @@ static void msdc_remove_host(struct msdc_host *host)
 	mmc_free_host(host->mmc);
 }
 
+static bool msdc_a83_sd(struct msdc_host *host)
+{
+	return host->hw->host_function == MSDC_SD &&
+	       of_machine_is_compatible("oppo,a83");
+}
+
 static void msdc_add_host(struct work_struct *work)
 {
 	int ret;
@@ -5256,6 +5265,20 @@ static void msdc_add_host(struct work_struct *work)
 
 	host = container_of(work, struct msdc_host, work_init.work);
 	if (host && host->mmc) {
+		if (msdc_a83_sd(host)) {
+			if (blk_lookup_devt("mmcblk0", 0)) {
+				pr_info("msdc%d: eMMC disk registered, starting SD probe\n",
+					host->id);
+			} else if (time_before(jiffies, host->emmc_ready_deadline)) {
+				queue_delayed_work(wq_init, &host->work_init,
+						   msecs_to_jiffies(20));
+				return;
+			} else {
+				pr_warn("msdc%d: eMMC disk wait timed out, starting SD probe\n",
+					host->id);
+			}
+		}
+
 		ret = mmc_add_host(host->mmc);
 		if (ret)
 			msdc_remove_host(host);
@@ -5408,7 +5431,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	if (host->hw->host_function == MSDC_EMMC)
 		mmc->caps |= MMC_CAP_CMD23;
 #endif
-	if (host->hw->host_function == MSDC_SD)
+	if (host->hw->host_function == MSDC_SD && !host->sd_power_pins)
 		mmc->caps |= MMC_CAP_AGGRESSIVE_PM;
 
 	mmc->caps |= MMC_CAP_ERASE;
@@ -5578,11 +5601,10 @@ static int msdc_drv_probe(struct platform_device *pdev)
 			msdc_drv_pm_restore_noirq, &(pdev->dev));
 #endif
 
-	/* Use ordered workqueue to reduce msdc moudle init time, and we should
-	 * run sd init in a delay time(we use 5s) to ensure assign mmcblk1 to sd
-	 */
-	if (!queue_delayed_work(wq_init, &host->work_init,
-		(host->hw->host_function == MSDC_SD ? HZ * 5 : 0))) {
+	/* Keep the BSP's numbering delay for other boards. */
+	if (!msdc_a83_sd(host) &&
+	    !queue_delayed_work(wq_init, &host->work_init,
+				hw->host_function == MSDC_SD ? 5 * HZ : 0)) {
 		pr_notice("msdc%d init work queuing failed\n", host->id);
 		WARN_ON(1);
 	}
@@ -5632,6 +5654,12 @@ static int msdc_drv_probe(struct platform_device *pdev)
 		msdc_debug_proc_init_bootdevice();
 	}
 
+	/* The A83 worker can run immediately, so arm it after runtime PM setup. */
+	if (msdc_a83_sd(host)) {
+		host->emmc_ready_deadline = jiffies + 5 * HZ;
+		WARN_ON(!queue_delayed_work(wq_init, &host->work_init, 0));
+	}
+
 	return 0;
 
 release:
@@ -5645,8 +5673,11 @@ static int msdc_drv_remove(struct platform_device *pdev)
 {
 	struct msdc_host *host;
 	struct resource *mem;
+	bool init_cancelled = false;
 
 	host = dev_get_drvdata(&pdev->dev);
+	if (msdc_a83_sd(host))
+		init_cancelled = cancel_delayed_work_sync(&host->work_init);
 
 	ERR_MSG("msdc_drv_remove");
 
@@ -5664,7 +5695,8 @@ static int msdc_drv_remove(struct platform_device *pdev)
 
 	if (host->hw->host_function != MSDC_SDIO)
 		pm_runtime_disable(&pdev->dev);
-	mmc_remove_host(host->mmc);
+	if (!init_cancelled)
+		mmc_remove_host(host->mmc);
 
 	dma_free_coherent(NULL, MAX_GPD_NUM * sizeof(struct gpd_t),
 		host->dma.gpd, host->dma.gpd_addr);
