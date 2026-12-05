@@ -63,11 +63,14 @@
 
 &audgpio {
 	pinctrl-names = "aud_dat_mosi_off", "aud_dat_mosi_on",
-			"aud_dat_miso_off", "aud_dat_miso_on";
+			"aud_dat_miso_off", "aud_dat_miso_on",
+			"aud_clk_mosi_off", "aud_clk_mosi_on";
 	pinctrl-0 = <&a83_audio_mosi_off>;
 	pinctrl-1 = <&a83_audio_mosi_on>;
 	pinctrl-2 = <&a83_audio_miso_off>;
 	pinctrl-3 = <&a83_audio_miso_on>;
+	pinctrl-4 = <&a83_audio_clk_mosi_off>;
+	pinctrl-5 = <&a83_audio_clk_mosi_on>;
 	gpio_spk_pa_en = <&pio 28 0>;
 	status = "okay";
 };
@@ -79,6 +82,19 @@
 			slew-rate = <0>;
 			bias-pull-up = <0>;
 			input-enable;
+		};
+	};
+
+	a83_audio_clk_mosi_off: audio-clk-mosi-off {
+		pins {
+			pinmux = <PINMUX_GPIO136__FUNC_GPIO136 PINMUX_GPIO137__FUNC_GPIO137>;
+		};
+	};
+
+	a83_audio_clk_mosi_on: audio-clk-mosi-on {
+		pins {
+			pinmux = <PINMUX_GPIO136__FUNC_AUD_CLK_MOSI PINMUX_GPIO137__FUNC_AUD_SYNC_MOSI>;
+			input-schmitt-enable;
 		};
 	};
 
@@ -99,7 +115,8 @@
 
 	a83_audio_miso_off: audio-miso-off {
 		pins {
-			pins = <PINMUX_GPIO142__FUNC_GPIO142 PINMUX_GPIO143__FUNC_GPIO143>;
+			pinmux = <PINMUX_GPIO140__FUNC_GPIO140 PINMUX_GPIO141__FUNC_GPIO141
+				  PINMUX_GPIO142__FUNC_GPIO142 PINMUX_GPIO143__FUNC_GPIO143>;
 			input-enable;
 			slew-rate = <0>;
 			bias-disable;
@@ -108,7 +125,10 @@
 
 	a83_audio_miso_on: audio-miso-on {
 		pins {
-			pins = <PINMUX_GPIO142__FUNC_AUD_DAT_MISO0 PINMUX_GPIO143__FUNC_AUD_DAT_MISO1>;
+			pinmux = <PINMUX_GPIO140__FUNC_AUD_CLK_MISO PINMUX_GPIO141__FUNC_AUD_SYNC_MISO
+				  PINMUX_GPIO142__FUNC_AUD_DAT_MISO0 PINMUX_GPIO143__FUNC_AUD_DAT_MISO1>;
+			input-enable;
+			input-schmitt-enable;
 		};
 	};
 

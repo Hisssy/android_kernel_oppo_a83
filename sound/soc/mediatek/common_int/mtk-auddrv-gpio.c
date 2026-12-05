@@ -47,12 +47,15 @@
  *                E X T E R N A L   R E F E R E N C E S
  *****************************************************************************/
 #include "mtk-auddrv-gpio.h"
+#include <linux/device.h>
 #include <linux/gpio.h>
+#include <linux/spinlock.h>
 #include <linux/pinctrl/consumer.h>
 
 #include <linux/delay.h>
 #include <linux/of.h>
 #include <linux/of_fdt.h>
+#include <linux/of_gpio.h>
 
 //prize-add-pengzhipeng-20191031-start
 #if defined(CONFIG_AW8736_SUPPORT)
@@ -160,6 +163,8 @@ static struct audio_gpio_attr aud_gpios[GPIO_NUM] = {
 static unsigned int extbuck_fan53526_exist;
 
 static DEFINE_MUTEX(gpio_request_mutex);
+static DEFINE_SPINLOCK(a83_spk_pa_lock);
+static int a83_spk_pa_gpio = -1;
 
 void AudDrv_GPIO_probe(void *dev)
 {
@@ -205,6 +210,24 @@ void AudDrv_GPIO_probe(void *dev)
 		} else {
 			aud_gpios[i].gpio_prepare = true;
 		}
+	}
+
+	if (of_machine_is_compatible("oppo,a83")) {
+		struct device *audio_dev = dev;
+		int gpio = of_get_named_gpio(audio_dev->of_node, "gpio_spk_pa_en", 0);
+
+		if (!gpio_is_valid(gpio) || gpio_cansleep(gpio)) {
+			dev_err(audio_dev, "A83 speaker PA GPIO unavailable: %d\n", gpio);
+			return;
+		}
+
+		ret = devm_gpio_request_one(audio_dev, gpio, GPIOF_OUT_INIT_LOW,
+					   "a83-speaker-pa");
+		if (ret) {
+			dev_err(audio_dev, "cannot request A83 speaker PA GPIO: %d\n", ret);
+			return;
+		}
+		a83_spk_pa_gpio = gpio;
 	}
 #endif
 }
@@ -494,6 +517,28 @@ int AudDrv_GPIO_EXTAMP_Select(int bEnable, int mode)
 #if MT6755_PIN
 	int extamp_mode;
 	int i;
+	unsigned long flags;
+
+	if (of_machine_is_compatible("oppo,a83")) {
+		if (!gpio_is_valid(a83_spk_pa_gpio))
+			return -ENODEV;
+
+		/* Project 17101 selects PA mode 3 with three 2 us pulses. */
+		spin_lock_irqsave(&a83_spk_pa_lock, flags);
+		if (bEnable) {
+			for (i = 0; i < 3; i++) {
+				gpio_set_value(a83_spk_pa_gpio, 0);
+				udelay(2);
+				gpio_set_value(a83_spk_pa_gpio, 1);
+				udelay(2);
+			}
+		} else {
+			gpio_set_value(a83_spk_pa_gpio, 0);
+		}
+		spin_unlock_irqrestore(&a83_spk_pa_lock, flags);
+		return 0;
+	}
+
 	mutex_lock(&gpio_request_mutex);
 	if (bEnable == 1) {
 //prize-add-pengzhipeng-20191031-start
