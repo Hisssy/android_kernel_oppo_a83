@@ -685,8 +685,6 @@ struct mtk_battery {
 /*linux driver related*/
 	wait_queue_head_t  wait_que;
 	unsigned int fg_update_flag;
-	unsigned int tracking_cb_flag;
-	unsigned int onepercent_cb_flag;
 	struct hrtimer fg_hrtimer;
 	struct mutex fg_mutex;
 	struct mutex notify_mutex;

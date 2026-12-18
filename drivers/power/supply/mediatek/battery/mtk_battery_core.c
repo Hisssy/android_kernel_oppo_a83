@@ -38,6 +38,7 @@
 #include <linux/sched.h>	/* For wait queue*/
 #include <linux/platform_device.h>	/* platform device */
 #include <linux/time.h>
+#include <linux/workqueue.h>
 
 #include <linux/netlink.h>	/* netlink */
 #include <linux/kernel.h>
@@ -1804,19 +1805,31 @@ void fg_update_sw_low_battery_check(unsigned int thd)
 /* ============================================================ */
 /* alarm timer handler */
 /* ============================================================ */
+/* The gauge notification path can sleep. Run it outside alarm context. */
+static void fg_tracking_workfn(struct work_struct *work)
+{
+	wakeup_fg_algo(FG_INTR_FG_TIME);
+}
+
+static void fg_one_percent_workfn(struct work_struct *work)
+{
+	wakeup_fg_algo_cmd(FG_INTR_FG_TIME, 0, 1);
+}
+
+static DECLARE_WORK(fg_tracking_work, fg_tracking_workfn);
+static DECLARE_WORK(fg_one_percent_work, fg_one_percent_workfn);
+
 static enum alarmtimer_restart tracking_timer_callback(
 	struct alarm *alarm, ktime_t now)
 {
-	gm.tracking_cb_flag = 1;
-	wake_up(&gm.wait_que);
+	schedule_work(&fg_tracking_work);
 	return ALARMTIMER_NORESTART;
 }
 
 static enum alarmtimer_restart one_percent_timer_callback(
 	struct alarm *alarm, ktime_t now)
 {
-	gm.onepercent_cb_flag = 1;
-	wake_up(&gm.wait_que);
+	schedule_work(&fg_one_percent_work);
 	return ALARMTIMER_NORESTART;
 }
 
