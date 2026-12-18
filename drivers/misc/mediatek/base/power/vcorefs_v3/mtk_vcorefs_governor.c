@@ -185,6 +185,7 @@ static char *kicker_name[] = {
 	"KIR_APCCCI",
 	"KIR_BOOTUP",
 	"KIR_FBT",
+	"KIR_WIFI",
 	"KIR_TLC",
 	"KIR_SYSFS",
 	"KIR_MM_NON_FORCE",

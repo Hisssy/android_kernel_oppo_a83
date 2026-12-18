@@ -550,6 +550,27 @@ static ssize_t opp_num_show(struct kobject *kobj,
 	return p - buf;
 }
 
+static ssize_t interaction_boost_store(struct kobject *kobj,
+                                       struct kobj_attribute *attr,
+                                       const char *buf, size_t count)
+{
+	bool enabled;
+	int ret;
+
+	ret = kstrtobool(buf, &enabled);
+	if (ret)
+		return ret;
+
+	ret = vcorefs_request_dvfs_opp(KIR_SYSFS, enabled ? OPP_2 : OPP_UNREQ);
+	if (ret < 0)
+		return ret;
+
+	return count;
+}
+
+static struct kobj_attribute interaction_boost_attr =
+	__ATTR(interaction_boost, 0200, NULL, interaction_boost_store);
+
 DEFINE_ATTR_RW(vcore_debug);
 DEFINE_ATTR_RO(opp_table);
 DEFINE_ATTR_RO(opp_num);
@@ -557,6 +578,7 @@ DEFINE_ATTR_RO(opp_num);
 static struct attribute *vcorefs_attrs[] = {
 	__ATTR_OF(opp_table),
 	__ATTR_OF(vcore_debug),
+	__ATTR_OF(interaction_boost),
 	__ATTR_OF(opp_num),
 	NULL,
 };
