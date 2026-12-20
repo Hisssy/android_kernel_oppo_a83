@@ -22,6 +22,7 @@ obj-$(CONFIG_TOUCHSCREEN_HIMAX_CHIPSET)	+=  hxchipset/
 #prize-add-hx83102-pengzhipeng-20200304-end
 #prize-add-pengzhipeng-20191029-start
 obj-$(CONFIG_TOUCHSCREEN_MTK_FOCALTECH_TS_V3) +=  focaltech_touch_V3/
+obj-$(CONFIG_TOUCHSCREEN_A83_NT36525) += a83_nt36525.o
 #prize-add-pengzhipeng-20191029-end
 obj-$(CONFIG_TOUCHSCREEN_MTK_FOCALTECH_HD)	+=  focaltech_hd_touch/
 obj-$(CONFIG_TOUCHSCREEN_MTK_FOCALTECH_FHD)	+=  focaltech_fhd_touch/

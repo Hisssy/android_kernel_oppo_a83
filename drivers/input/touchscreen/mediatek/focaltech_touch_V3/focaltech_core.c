@@ -1360,11 +1360,24 @@ static struct tpd_driver_t tpd_device_driver = {
 *  Output:
 *  Return:
 *****************************************************************************/
+#ifdef CONFIG_TOUCHSCREEN_A83_NT36525
+extern char *mtkfb_find_lcm_driver(void);
+extern struct tpd_driver_t a83_nt36525_driver;
+#endif
+
 static int __init tpd_driver_init(void)
 {
+#ifdef CONFIG_TOUCHSCREEN_A83_NT36525
+    const char *panel = mtkfb_find_lcm_driver();
+#endif
     FTS_FUNC_ENTER();
     FTS_INFO("Driver version: %s", FTS_DRIVER_VERSION);
     tpd_get_dts_info();
+#ifdef CONFIG_TOUCHSCREEN_A83_NT36525
+    /* Both clients share GPIO1 with opposite edges. Bind only the LK selection. */
+    if (panel && strstr(panel, "_nt36525_720p_dsi_vdo"))
+        return tpd_driver_add(&a83_nt36525_driver);
+#endif
     if (tpd_dts_data.touch_max_num < 2)
         tpd_dts_data.touch_max_num = 2;
     else if (tpd_dts_data.touch_max_num > FTS_MAX_POINTS_SUPPORT)
