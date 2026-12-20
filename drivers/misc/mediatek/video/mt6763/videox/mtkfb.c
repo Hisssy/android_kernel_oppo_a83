@@ -2467,8 +2467,13 @@ static struct proc_dir_entry *a83_lcd_devinfo;
 
 static int a83_lcd_devinfo_show(struct seq_file *seq, void *unused)
 {
-	seq_puts(seq, "Device version:\t\tft8006m\n"
-		      "Device manufacture:\t\ttianma vdo mode\n");
+	const char *model = strstr(mtkfb_lcm_name, "_nt36525_") ? "nt36525" : "ft8006m";
+	const char *vendor = strstr(mtkfb_lcm_name, "_boe_") ? "boe" :
+		strstr(mtkfb_lcm_name, "_truly_") ? "truly" :
+		strstr(mtkfb_lcm_name, "_innolux_") ? "innolux" : "tianma";
+
+	seq_printf(seq, "Device version:\t\t%s\nDevice manufacture:\t\t%s vdo mode\n",
+		   model, vendor);
 	return 0;
 }
 
@@ -2661,7 +2666,8 @@ static int mtkfb_probe(struct platform_device *pdev)
 
 #ifdef CONFIG_MMC_A83_DEVINFO
 	/* The A.40 camera HAL reads the active panel's original devinfo. */
-	if (!strcmp(mtkfb_lcm_name, "oppo17051_tianma_ft8006m_720p_dsi_vdo")) {
+	if (strstr(mtkfb_lcm_name, "_ft8006m_720p_dsi_vdo") ||
+	    strstr(mtkfb_lcm_name, "_nt36525_720p_dsi_vdo")) {
 		a83_lcd_devinfo = proc_create("devinfo/lcd", 0444, NULL,
 					     &a83_lcd_devinfo_fops);
 		if (!a83_lcd_devinfo)

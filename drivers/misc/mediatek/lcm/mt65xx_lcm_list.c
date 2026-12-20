@@ -28,10 +28,22 @@ enum LCM_DSI_MODE_CON lcm_dsi_mode;
 #define LCD_HW_ID_STATUS_ERROR  0x03
 
 extern struct LCM_DRIVER oppo17051_tianma_ft8006m_720p_dsi_vdo_lcm_drv;
+extern struct LCM_DRIVER oppo17101_tianma_nt36525_720p_dsi_vdo_lcm_drv;
+extern struct LCM_DRIVER oppo17051_boe_ft8006m_720p_dsi_vdo_lcm_drv;
+extern struct LCM_DRIVER oppo17101_truly_ft8006m_720p_dsi_vdo_lcm_drv;
+extern struct LCM_DRIVER oppo17101_truly_nt36525_720p_dsi_vdo_lcm_drv;
+extern struct LCM_DRIVER oppo17101_innolux_nt36525_720p_dsi_vdo_lcm_drv;
+extern struct LCM_DRIVER oppo17101_boe_nt36525_720p_dsi_vdo_lcm_drv;
 
 struct LCM_DRIVER *lcm_driver_list[] = {
 #if defined(OPPO17051_TIANMA_FT8006M_720P_DSI_VDO)
 	&oppo17051_tianma_ft8006m_720p_dsi_vdo_lcm_drv,
+	&oppo17101_tianma_nt36525_720p_dsi_vdo_lcm_drv,
+	&oppo17051_boe_ft8006m_720p_dsi_vdo_lcm_drv,
+	&oppo17101_truly_ft8006m_720p_dsi_vdo_lcm_drv,
+	&oppo17101_truly_nt36525_720p_dsi_vdo_lcm_drv,
+	&oppo17101_innolux_nt36525_720p_dsi_vdo_lcm_drv,
+	&oppo17101_boe_nt36525_720p_dsi_vdo_lcm_drv,
 #endif
 	
 /*prize-add lcm-zhaopengge-20200826-start*/	
@@ -1256,6 +1268,15 @@ struct LCM_DRIVER *lcm_driver_list[] = {
 };
 
 unsigned char lcm_name_list[][128] = {
+#ifdef OPPO17051_TIANMA_FT8006M_720P_DSI_VDO
+	"oppo17051_tianma_ft8006m_720p_dsi_vdo",
+	"oppo17101_tianma_nt36525_720p_dsi_vdo",
+	"oppo17051_boe_ft8006m_720p_dsi_vdo",
+	"oppo17101_truly_ft8006m_720p_dsi_vdo",
+	"oppo17101_truly_nt36525_720p_dsi_vdo",
+	"oppo17101_innolux_nt36525_720p_dsi_vdo",
+	"oppo17101_boe_nt36525_720p_dsi_vdo",
+#endif
 #if defined(HX8392A_DSI_CMD)
 	"hx8392a_dsi_cmd",
 #endif
