@@ -12,6 +12,7 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/wakeup_reason.h>
 #include <linux/module.h>
 #include <linux/spinlock.h>
 #include <linux/atomic.h>
@@ -294,6 +295,13 @@ unsigned int __spm_output_wake_reason(const struct wake_status *wakesta,
 		}
 	}
 	WARN_ON(strlen(buf) >= LOG_BUF_SIZE);
+
+	/* Only system suspend and sleep_dpidle feed Android's resume stats.
+	 * The SPM decoder prefixes each source with a space. Do not invent
+	 * an IRQ number or a cause if firmware supplied no decoded source.
+	 */
+	if (suspend && buf[0])
+		log_platform_wakeup_reason(buf + 1);
 
 	log_size += sprintf(log_buf,
 			"wake up by %s, timer_out = %u, r13 = 0x%x, debug_flag = 0x%x 0x%x, ",

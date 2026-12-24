@@ -12,6 +12,7 @@
  */
 
 #include <linux/init.h>
+#include <linux/wakeup_reason.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/spinlock.h>
@@ -628,6 +629,8 @@ unsigned int spm_go_to_sleep_dpidle(u32 spm_flags, u32 spm_data)
 #else
 	if (request_uart_to_sleep()) {
 #endif
+		/* RESTORE_IRQ still reads the previous SPM wake registers. */
+		log_suspend_abort_reason("SPM UART busy");
 		last_wr = WR_UART_BUSY;
 		goto RESTORE_IRQ;
 	}

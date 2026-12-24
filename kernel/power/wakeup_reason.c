@@ -32,6 +32,7 @@
 static int irq_list[MAX_WAKEUP_REASON_IRQS];
 static int irqcount;
 static bool suspend_abort;
+static char platform_reason[256];
 static char abort_reason[MAX_SUSPEND_ABORT_LEN];
 static struct kobject *wakeup_reason;
 static DEFINE_SPINLOCK(resume_reason_lock);
@@ -49,6 +50,8 @@ static ssize_t last_resume_reason_show(struct kobject *kobj, struct kobj_attribu
 	spin_lock(&resume_reason_lock);
 	if (suspend_abort) {
 		buf_offset = sprintf(buf, "Abort: %s", abort_reason);
+	} else if (!irqcount && platform_reason[0]) {
+		buf_offset = scnprintf(buf, PAGE_SIZE, "%s\n", platform_reason);
 	} else {
 		for (irq_no = 0; irq_no < irqcount; irq_no++) {
 			desc = irq_to_desc(irq_list[irq_no]);
@@ -145,6 +148,16 @@ int check_wakeup_reason(int irq)
 	return ret;
 }
 
+/* Some suspend controllers report named sources without a Linux IRQ. */
+void log_platform_wakeup_reason(const char *reason)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&resume_reason_lock, flags);
+	strlcpy(platform_reason, reason, sizeof(platform_reason));
+	spin_unlock_irqrestore(&resume_reason_lock, flags);
+}
+
 void log_suspend_abort_reason(const char *fmt, ...)
 {
 	va_list args;
@@ -172,6 +185,7 @@ static int wakeup_reason_pm_event(struct notifier_block *notifier,
 	case PM_SUSPEND_PREPARE:
 		spin_lock(&resume_reason_lock);
 		irqcount = 0;
+		platform_reason[0] = '\0';
 		suspend_abort = false;
 		spin_unlock(&resume_reason_lock);
 		/* monotonic time since boot */
