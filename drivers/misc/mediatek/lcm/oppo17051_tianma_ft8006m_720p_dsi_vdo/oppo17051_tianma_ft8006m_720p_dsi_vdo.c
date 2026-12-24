@@ -4,6 +4,8 @@
 #include <linux/kernel.h>
 #include <linux/of.h>
 #include <linux/string.h>
+#include <linux/ktime.h>
+#include <linux/timekeeping.h>
 
 #include "disp_dts_gpio.h"
 #include "lcm_drv.h"
@@ -28,6 +30,8 @@ static struct LCM_UTIL_FUNCS lcm;
 static int bl_variant = -1;
 static bool backlight_configured;
 static bool power_failed;
+static ktime_t ldo_off_time;
+static bool ldo_off_valid;
 
 #include "a83_tables.h"
 
@@ -142,14 +146,24 @@ static void panel_off(bool nt)
 	}
 	lcm.mdelay(10);
 	disp_dts_gpio_select_state(DTS_GPIO_STATE_LCM_RST_OUT0);
-	disp_dts_gpio_select_state_name("lcd_ldo_en0_gpio");
+	ldo_off_valid = !disp_dts_gpio_select_state_name("lcd_ldo_en0_gpio");
+	if (ldo_off_valid)
+		ldo_off_time = ktime_get_boottime();
 }
 
-static void panel_power(unsigned int nt_delay)
+static void panel_power(unsigned int nt_delay, bool account_off_time)
 {
 	long ret;
+	s64 elapsed = 0;
 
-	lcm.mdelay(50);
+	/* Count time already spent with the LDO off toward the 50 ms
+	 * guard. Keep the full wait at boot, after errors and on other panels.
+	 */
+	if (account_off_time && ldo_off_valid && !power_failed)
+		elapsed = ktime_ms_delta(ktime_get_boottime(), ldo_off_time);
+	ldo_off_valid = false;
+	if (elapsed < 50)
+		lcm.mdelay(50 - max_t(s64, elapsed, 0));
 	ret = disp_dts_gpio_select_state_name("lcd_ldo_en1_gpio");
 	if (!ret) {
 		lcm.mdelay(nt_delay ? 1 : 4);
@@ -279,7 +293,10 @@ static void table##_params(struct LCM_PARAMS *p) \
 { \
 	panel_get_params(p, vs, vb, vf, hs, hb, hf); \
 } \
-static void table##_power(void) { panel_power(delay); } \
+static void table##_power(void) \
+{ \
+	panel_power(delay, &table[0] == &tianma_ft8006m[0]); \
+} \
 static void table##_off(void) { panel_off((delay) != 0); } \
 static void table##_sleep(void) { panel_sleep((delay) != 0); } \
 static void table##_init(void) \
