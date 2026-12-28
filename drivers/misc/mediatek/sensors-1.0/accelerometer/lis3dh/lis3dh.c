@@ -35,6 +35,8 @@
 #include <linux/delay.h>
 #include <linux/input.h>
 #include <linux/workqueue.h>
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
 #include <linux/kobject.h>
 #include <linux/platform_device.h>
 #include <linux/atomic.h>
@@ -126,19 +128,35 @@ static struct acc_init_info lis3dh_init_info = {
 };
 #ifdef CONFIG_OF
 static const struct of_device_id accel_of_match[] = {
+	{.compatible = "oppo,a83-lis2ds12"},
 	{.compatible = "oppo,lis3dh"},
+	{.compatible = "oppo,a83-kx023"},
 	{.compatible = "mediatek,gsensor"},
 	{},
 };
 #endif
 /*----------------------------------------------------------------------------*/
+/* One MTK accelerometer endpoint, mutually exclusive A.40 assemblies. */
+enum acc_part { PART_LIS3DH, PART_LIS2DS12, PART_KX023 };
+
+static const char * const acc_names[] = { "LIS3DH", "LIS2DS12", "KX023" };
+static struct data_resolution lis2ds12_resolution = { .sensitivity = 2048 };
+static struct data_resolution kx023_resolution = { .sensitivity = 16384 };
+
 struct lis3dh_i2c_data {
+	enum acc_part part;
+	u8 odr;
 	struct i2c_client *client;
 	struct acc_hw *hw;
 	struct hwmsen_convert   cvt;
 
 	struct miscdevice motion_misc;
 	struct input_dev *motion_input;
+	struct proc_dir_entry *acc_info;
+	struct delayed_work step_work;
+	u32 step_total;
+	u16 step_last;
+	u8 step_mask;
 	bool motion_armed;
 	unsigned int motion_edges;
 	unsigned long motion_last;
@@ -246,7 +264,7 @@ static int lis_i2c_read_block(struct i2c_client *client, u8 addr, u8 *data, u8 l
 
 	err = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
 	/* pr_debug(" lis_i2c_read_block return value  %d\n", err); */
-	if (err < 0) {
+	if (err != 2) {
 		pr_debug("i2c_transfer error: (%d %p %d) %d\n", addr, data, len, err);
 		err = -EIO;
 	} else
@@ -333,12 +351,352 @@ static int LIS3DH_SetDataResolution(struct lis3dh_i2c_data *obj)
 		return -EINVAL;
 }
 /*----------------------------------------------------------------------------*/
+/* Match before touching shared state or writing any configuration. */
+static int a83_acc_identify(struct i2c_client *client, enum acc_part *part)
+{
+	u8 id, expected;
+	int ret, i;
+
+	if (of_device_is_compatible(client->dev.of_node, "oppo,a83-lis2ds12")) {
+		*part = PART_LIS2DS12;
+		expected = 0x43;
+	} else if (of_device_is_compatible(client->dev.of_node, "oppo,a83-kx023")) {
+		*part = PART_KX023;
+		expected = 0x15;
+	} else {
+		expected = 0x33;
+	}
+
+	for (i = 0; i < 3; i++) {
+		ret = lis_i2c_read_block(client, 0x0f, &id, 1);
+		if (!ret && id == expected)
+			return 0;
+		/* Allow the typical 10 ms KX023 power-up time across retries. */
+		if (*part == PART_KX023)
+			usleep_range(5000, 6000);
+		else
+			usleep_range(1000, 1500);
+	}
+	return -ENODEV;
+}
+
+#define LIS2DS12_CTRL1        0x20
+#define LIS2DS12_CTRL2        0x21
+#define LIS2DS12_STATUS       0x27
+#define LIS2DS12_OUT_X_L      0x28
+#define LIS2DS12_SOFT_RESET   0x40
+#define LIS2DS12_IF_ADD_INC   0x04
+#define LIS2DS12_DRDY         0x01
+#define LIS2DS12_FS_4G        0x08
+#define LIS2DS12_BDU          0x01
+#define LIS2DS12_STANDBY      (LIS2DS12_FS_4G | LIS2DS12_BDU)
+#define LIS2DS12_HR_100HZ     0x40
+#define LIS2DS12_HR_200HZ     0x50
+
+static int lis2ds12_wait(struct i2c_client *c, u8 reg, u8 mask, u8 expected)
+{
+	int i, ret;
+	u8 value;
+
+	for (i = 0; i < 30; i++) {
+		usleep_range(1000, 1500);
+		ret = lis_i2c_read_block(c, reg, &value, 1);
+		if (ret)
+			return ret;
+		if ((value & mask) == expected)
+			return 0;
+	}
+	return -ETIMEDOUT;
+}
+
+static int a83_acc_write_checked(struct i2c_client *c, u8 reg, u8 value)
+{
+	u8 actual;
+	int ret = i2c_smbus_write_byte_data(c, reg, value);
+
+	if (ret)
+		return ret;
+	ret = lis_i2c_read_block(c, reg, &actual, 1);
+	if (ret)
+		return ret;
+	return actual == value ? 0 : -EIO;
+}
+
+/* Only reset at probe/reinitialization, never on an ordinary rate change. */
+static int lis2ds12_init(struct i2c_client *c)
+{
+	int ret;
+
+	ret = i2c_smbus_write_byte_data(c, LIS2DS12_CTRL2, LIS2DS12_SOFT_RESET);
+	if (ret)
+		return ret;
+	sensor_power = false;
+	ret = lis2ds12_wait(c, LIS2DS12_CTRL2, LIS2DS12_SOFT_RESET, 0);
+	if (ret)
+		return ret;
+	return a83_acc_write_checked(c, LIS2DS12_CTRL2, LIS2DS12_IF_ADD_INC);
+}
+
+static int lis2ds12_config(struct i2c_client *c, u8 odr)
+{
+	u8 discard[6];
+	int ret;
+
+	if (!odr)
+		return a83_acc_write_checked(c, LIS2DS12_CTRL1, LIS2DS12_STANDBY);
+
+	if (!sensor_power) {
+		/* Drain any data held by BDU before restarting conversions. */
+		ret = lis_i2c_read_block(c, LIS2DS12_OUT_X_L, discard, sizeof(discard));
+		if (ret)
+			return ret;
+	}
+	ret = a83_acc_write_checked(c, LIS2DS12_CTRL1, LIS2DS12_STANDBY | odr);
+	if (!ret && !sensor_power)
+		ret = lis2ds12_wait(c, LIS2DS12_STATUS, LIS2DS12_DRDY, LIS2DS12_DRDY);
+	if (ret && !sensor_power)
+		i2c_smbus_write_byte_data(c, LIS2DS12_CTRL1, LIS2DS12_STANDBY);
+	return ret;
+}
+
+/*
+ * ST LIS2DS12 (AN4748, ST Linux IIO lis2ds12_update_event_functions):
+ * both logical sensors share STEP_CNT_ON. A.40 uses 4 g, threshold 14
+ * and PEDO_DEB_REG 0x5f. Register 0x3f is CTRL2 in the advanced bank.
+ */
+#define LIS2_STEP_MINTHS	0x3a
+#define LIS2_STEP_LOW		0x3b
+#define LIS2_FUNC_CTRL		0x3f
+#define LIS2_STEP_DETECT	BIT(0)
+#define LIS2_STEP_COUNT		BIT(1)
+#define LIS2_STEP_ODR		0x20	/* 25 Hz high resolution */
+
+static int lis2_step_init(struct i2c_client *c)
+{
+	int ret, restore;
+
+	ret = a83_acc_write_checked(c, LIS2_STEP_MINTHS, BIT(6) | 14);
+	if (ret)
+		return ret;
+	ret = i2c_smbus_write_byte_data(c, LIS2DS12_CTRL2,
+					LIS2DS12_IF_ADD_INC | BIT(4));
+	if (ret)
+		return ret;
+	ret = a83_acc_write_checked(c, 0x2b, 0x5f);
+	restore = i2c_smbus_write_byte_data(c, LIS2_FUNC_CTRL, LIS2DS12_IF_ADD_INC);
+	if (ret || restore)
+		return ret ? ret : restore;
+	return a83_acc_write_checked(c, LIS2_FUNC_CTRL, 0);
+}
+
+static int lis2_step_read(struct lis3dh_i2c_data *obj, u16 *raw)
+{
+	u8 buf[2];
+	int ret = lis_i2c_read_block(obj->client, LIS2_STEP_LOW, buf, 2);
+
+	if (!ret)
+		*raw = buf[0] | (buf[1] << 8);
+	return ret;
+}
+
+/* Called under lis3dh_op_mutex. A.40 consumes one event per SYN_REPORT. */
+static int lis2_step_sample(struct lis3dh_i2c_data *obj)
+{
+	u16 raw, delta;
+	int ret = lis2_step_read(obj, &raw);
+
+	if (ret)
+		return ret;
+	delta = raw - obj->step_last;
+	obj->step_last = raw;
+	if (delta && (obj->step_mask & LIS2_STEP_COUNT)) {
+		obj->step_total += delta;
+		input_report_abs(obj->motion_input, ABS_X, obj->step_total);
+		input_sync(obj->motion_input);
+	}
+	/* Never replay a suspend interval as a burst of current footsteps. */
+	if ((obj->step_mask & LIS2_STEP_DETECT) && delta <= 8) {
+		while (delta--) {
+			input_report_rel(obj->motion_input, REL_Y, 1);
+			input_sync(obj->motion_input);
+		}
+	}
+	return 0;
+}
+
+static void lis2_step_poll(struct work_struct *work)
+{
+	struct lis3dh_i2c_data *obj = container_of(to_delayed_work(work),
+						struct lis3dh_i2c_data, step_work);
+
+	mutex_lock(&lis3dh_op_mutex);
+	if (obj->step_mask && !sensor_suspend) {
+		if (lis2_step_sample(obj))
+			dev_warn_ratelimited(&obj->client->dev, "step read failed\n");
+		queue_delayed_work(system_freezable_wq, &obj->step_work,
+			msecs_to_jiffies(obj->step_mask & LIS2_STEP_DETECT ? 120 : 500));
+	}
+	mutex_unlock(&lis3dh_op_mutex);
+}
+
+static int lis2_step_enable(struct lis3dh_i2c_data *obj, int handle, bool enable)
+{
+	struct i2c_client *c = obj->client;
+	u8 bit, next;
+	int ret;
+
+	if (handle != 17 && handle != 18)
+		return enable ? -EOPNOTSUPP : 0;
+	bit = handle == 17 ? LIS2_STEP_DETECT : LIS2_STEP_COUNT;
+	next = enable ? obj->step_mask | bit : obj->step_mask & ~bit;
+	if (next == obj->step_mask)
+		return 0;
+	if (sensor_suspend)
+		return -EBUSY;
+
+	if (!obj->step_mask) {
+		if (!sensor_power) {
+			ret = a83_acc_write_checked(c, LIS2DS12_CTRL1,
+						    LIS2DS12_STANDBY | LIS2_STEP_ODR);
+			if (ret)
+				return ret;
+		}
+		ret = a83_acc_write_checked(c, LIS2_FUNC_CTRL, BIT(0));
+		if (!ret)
+			ret = lis2_step_read(obj, &obj->step_last);
+		if (ret) {
+			i2c_smbus_write_byte_data(c, LIS2_FUNC_CTRL, 0);
+			if (!sensor_power)
+				lis2ds12_config(c, 0);
+			return ret;
+		}
+	} else {
+		ret = lis2_step_sample(obj);
+		if (ret && enable)
+			return ret;
+	}
+	if (!next) {
+		ret = a83_acc_write_checked(c, LIS2_FUNC_CTRL, 0);
+		if (ret)
+			return ret;
+		cancel_delayed_work(&obj->step_work);
+		obj->step_mask = 0;
+		return sensor_power ? 0 : lis2ds12_config(c, 0);
+	}
+	obj->step_mask = next;
+	if (enable && bit == LIS2_STEP_COUNT) {
+		/* Force an initial event even for zero or a repeated subscription. */
+		input_abs_set_val(obj->motion_input, ABS_X, -1);
+		input_report_abs(obj->motion_input, ABS_X, obj->step_total);
+		input_sync(obj->motion_input);
+	}
+	mod_delayed_work(system_freezable_wq, &obj->step_work, msecs_to_jiffies(120));
+	return 0;
+}
+
+#define KX023_XOUT_L     0x06
+#define KX023_CNTL1      0x18
+#define KX023_ODCNTL     0x1b
+#define KX023_PC1        0x80
+#define KX023_RES        0x40
+#define KX023_ODR_50HZ   0x02
+#define KX023_ODR_100HZ  0x03
+#define KX023_ODR_200HZ  0x04
+
+/* Polling only: high resolution, +/-2g, no unhandled wake interrupt. */
+static int kx023_config(struct i2c_client *c, u8 odr)
+{
+	u8 ctrl, rate;
+	int ret, startup_us;
+
+	switch (odr) {
+	case 0:
+		startup_us = 0;
+		break;
+	case KX023_ODR_50HZ:
+		startup_us = 22000;
+		break;
+	case KX023_ODR_100HZ:
+		startup_us = 12000;
+		break;
+	case KX023_ODR_200HZ:
+		startup_us = 7000;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	ret = lis_i2c_read_block(c, KX023_CNTL1, &ctrl, 1);
+	if (ret)
+		return ret;
+	if (odr && sensor_power && ctrl == (KX023_PC1 | KX023_RES)) {
+		ret = lis_i2c_read_block(c, KX023_ODCNTL, &rate, 1);
+		if (ret || rate == odr)
+			return ret;
+	}
+
+	/* PC1 must be clear before changing RES, range or filter settings. */
+	sensor_power = false;
+	if (ctrl & KX023_PC1) {
+		ret = a83_acc_write_checked(c, KX023_CNTL1, ctrl & ~KX023_PC1);
+		if (ret)
+			return ret;
+	}
+	ret = a83_acc_write_checked(c, KX023_CNTL1, KX023_RES);
+	if (ret || !odr)
+		return ret;
+	ret = a83_acc_write_checked(c, KX023_ODCNTL, odr);
+	if (ret)
+		return ret;
+	ret = a83_acc_write_checked(c, KX023_CNTL1, KX023_PC1 | KX023_RES);
+	if (ret) {
+		i2c_smbus_write_byte_data(c, KX023_CNTL1, KX023_RES);
+		return ret;
+	}
+
+	/* KX023-1025 Rev. 12, p.9: PC1 to first valid output. */
+	usleep_range(startup_us, startup_us + 1000);
+	return 0;
+}
+
+static int a83_acc_config(struct lis3dh_i2c_data *obj, bool on)
+{
+	struct i2c_client *c = obj->client;
+	int ret;
+
+	if (obj->part == PART_LIS2DS12)
+		ret = obj->step_mask ?
+			a83_acc_write_checked(c, LIS2DS12_CTRL1, LIS2DS12_STANDBY |
+					      (on ? obj->odr : LIS2_STEP_ODR)) :
+			lis2ds12_config(c, on ? obj->odr : 0);
+	else
+		ret = kx023_config(c, on ? obj->odr : 0);
+	if (!ret)
+		sensor_power = on;
+	return ret;
+}
+
 static int LIS3DH_ReadData(struct i2c_client *client, s16 data[LIS3DH_AXES_NUM])
 {
 	struct lis3dh_i2c_data *priv = i2c_get_clientdata(client);
-	/* u8 addr = LIS3DH_REG_DATAX0; */
 	u8 buf[LIS3DH_DATA_LEN] = {0};
 	int err = 0;
+
+	if (priv->part != PART_LIS3DH) {
+		int i;
+		u8 reg = priv->part == PART_KX023 ? KX023_XOUT_L : LIS2DS12_OUT_X_L;
+
+		err = lis_i2c_read_block(client, reg, buf, 6);
+		if (err)
+			return err;
+		for (i = 0; i < 3; i++) {
+			data[i] = (s16)(buf[2 * i] | (buf[2 * i + 1] << 8));
+			/* A.40 uses signed bits [15:2] at +/-4g (2048 LSB/g). */
+			if (priv->part == PART_LIS2DS12)
+				data[i] >>= 2;
+		}
+		return 0;
+	}
 
 	if (client == NULL)
 		err = -EINVAL;
@@ -591,6 +949,9 @@ static int LIS3DH_SetPowerMode(struct i2c_client *client, bool enable)
 
 	/* pr_debug("enter Sensor power status is sensor_power = %d\n",sensor_power); */
 
+	if (obj->part != PART_LIS3DH)
+		return a83_acc_config(obj, enable);
+
 	if (enable == sensor_power) {
 		pr_debug("Sensor power status is newest!\n");
 		return LIS3DH_SUCCESS;
@@ -703,6 +1064,24 @@ static int LIS3DH_Init(struct i2c_client *client, int reset_cali)
 		return res;
 #endif
 
+	if (obj->part != PART_LIS3DH) {
+		if (obj->part == PART_LIS2DS12) {
+			if (obj->step_mask)
+				return -EBUSY;
+			res = lis2ds12_init(client);
+			if (!res && obj->motion_misc.this_device)
+				res = lis2_step_init(client);
+			if (res)
+				return res;
+		}
+		obj->reso = obj->part == PART_KX023 ?
+			&kx023_resolution : &lis2ds12_resolution;
+		gsensor_gain.x = gsensor_gain.y = gsensor_gain.z = obj->reso->sensitivity;
+		if (reset_cali)
+			LIS3DH_ResetCalibration(client);
+		return a83_acc_config(obj, enable_status);
+	}
+
 	/* first clear reg1 */
 	databuf[0] = 0x0f;
 	res = lis_i2c_write_block(client, LIS3DH_REG_CTL_REG1, databuf, 0x01);
@@ -764,7 +1143,7 @@ static int LIS3DH_ReadChipInfo(struct i2c_client *client, char *buf, int bufsize
 		return -2;
 	}
 
-	sprintf(buf, "LIS3DH Chip");
+	sprintf(buf, "%s Chip", acc_names[obj_i2c_data->part]);
 	return 0;
 }
 /*----------------------------------------------------------------------------*/
@@ -785,9 +1164,9 @@ static int LIS3DH_ReadSensorData(struct i2c_client *client, char *buf, int bufsi
 		return -2;
 	}
 
+	*buf = 0;
 	if (sensor_suspend == 1)
-		/* pr_debug("sensor in suspend read not data!\n"); */
-		return 0;
+		return -EAGAIN;
 #if 0
 	if (sensor_power == FALSE) {
 		res = LIS3DH_SetPowerMode(client, true);
@@ -1315,7 +1694,9 @@ static long lis3dh_unlocked_ioctl(struct file *file, unsigned int cmd,
 
 	switch (cmd) {
 	case GSENSOR_IOCTL_INIT:
-		LIS3DH_Init(client, 0);
+		mutex_lock(&lis3dh_op_mutex);
+		err = sensor_suspend ? -EAGAIN : LIS3DH_Init(client, 0);
+		mutex_unlock(&lis3dh_op_mutex);
 		break;
 
 	case GSENSOR_IOCTL_READ_CHIPINFO:
@@ -1338,8 +1719,13 @@ static long lis3dh_unlocked_ioctl(struct file *file, unsigned int cmd,
 			err = -EINVAL;
 			break;
 		}
-		LIS3DH_SetPowerMode(client, true);
-		LIS3DH_ReadSensorData(client, strbuf, LIS3DH_BUFSIZE);
+		mutex_lock(&lis3dh_op_mutex);
+		err = sensor_suspend ? -EAGAIN : LIS3DH_SetPowerMode(client, true);
+		if (!err)
+			err = LIS3DH_ReadSensorData(client, strbuf, LIS3DH_BUFSIZE);
+		mutex_unlock(&lis3dh_op_mutex);
+		if (err)
+			break;
 		if (copy_to_user(data, strbuf, strlen(strbuf)+1)) {
 			err = -EFAULT;
 			break;
@@ -1378,7 +1764,11 @@ static long lis3dh_unlocked_ioctl(struct file *file, unsigned int cmd,
 			err = -EINVAL;
 			break;
 		}
-		LIS3DH_ReadRawData(client, strbuf);
+		mutex_lock(&lis3dh_op_mutex);
+		err = sensor_suspend ? -EAGAIN : LIS3DH_ReadRawData(client, strbuf);
+		mutex_unlock(&lis3dh_op_mutex);
+		if (err)
+			break;
 		if (copy_to_user(data, &strbuf, strlen(strbuf)+1)) {
 			err = -EFAULT;
 			break;
@@ -1554,6 +1944,12 @@ static ssize_t step_cactive_store(struct device *dev, struct device_attribute *a
 
 	if (sscanf(buf, "%d,%d", &handle, &enable) != 2 || (enable != 0 && enable != 1))
 		return -EINVAL;
+	if (obj->part == PART_LIS2DS12) {
+		mutex_lock(&lis3dh_op_mutex);
+		ret = lis2_step_enable(obj, handle, enable);
+		mutex_unlock(&lis3dh_op_mutex);
+		return ret ? ret : count;
+	}
 	if (handle != LIS3DH_SMD_HANDLE)
 		return enable ? -EOPNOTSUPP : count;
 
@@ -1575,15 +1971,49 @@ static ssize_t step_cdevnum_show(struct device *dev,
 	return sprintf(buf, "%d\n", number);
 }
 
+/* A.40 sends handle,latency_nonzero. No hardware event FIFO advertised. */
+static ssize_t step_cbatch_store(struct device *dev, struct device_attribute *attr,
+				 const char *buf, size_t count)
+{
+	int handle, batch;
+
+	if (sscanf(buf, "%d,%d", &handle, &batch) != 2 ||
+	    handle < 16 || handle > 18)
+		return -EINVAL;
+	return count;
+}
+
+static DEVICE_ATTR_WO(step_cbatch);
 static DEVICE_ATTR_RW(step_cactive);
 static DEVICE_ATTR_RO(step_cdevnum);
 
 static struct attribute *lis3dh_motion_attrs[] = {
 	&dev_attr_step_cactive.attr,
+	&dev_attr_step_cbatch.attr,
 	&dev_attr_step_cdevnum.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(lis3dh_motion);
+
+/* A.40 reads the third whitespace-delimited token. */
+static int a83_acc_info_show(struct seq_file *s, void *unused)
+{
+	seq_printf(s, "Device version: %s\n", (const char *)s->private);
+	return 0;
+}
+
+static int a83_acc_info_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, a83_acc_info_show, PDE_DATA(inode));
+}
+
+static const struct file_operations a83_acc_info_fops = {
+	.owner = THIS_MODULE,
+	.open = a83_acc_info_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
 
 static int lis3dh_motion_setup(struct lis3dh_i2c_data *obj)
 {
@@ -1595,11 +2025,19 @@ static int lis3dh_motion_setup(struct lis3dh_i2c_data *obj)
 	if (!obj->motion_input)
 		return -ENOMEM;
 	obj->motion_input->name = "m_step_c_input";
-	input_set_capability(obj->motion_input, EV_REL, REL_Z);
+	if (obj->part == PART_LIS2DS12) {
+		INIT_DELAYED_WORK(&obj->step_work, lis2_step_poll);
+		input_set_abs_params(obj->motion_input, ABS_X, 0, INT_MAX, 0, 0);
+		input_set_capability(obj->motion_input, EV_REL, REL_Y);
+	} else {
+		input_set_capability(obj->motion_input, EV_REL, REL_Z);
+	}
 	ret = input_register_device(obj->motion_input);
 	if (ret)
 		return ret;
 
+	if (obj->part == PART_LIS2DS12)
+		goto register_misc;
 	ret = devm_request_threaded_irq(dev, irq, NULL, lis3dh_motion_irq,
 					IRQF_ONESHOT, "lis3dh-motion", obj);
 	if (ret)
@@ -1608,6 +2046,7 @@ static int lis3dh_motion_setup(struct lis3dh_i2c_data *obj)
 	if (ret)
 		goto free_irq;
 
+register_misc:
 	obj->motion_misc.minor = MISC_DYNAMIC_MINOR;
 	obj->motion_misc.name = "m_step_c_misc";
 	obj->motion_misc.groups = lis3dh_motion_groups;
@@ -1615,6 +2054,10 @@ static int lis3dh_motion_setup(struct lis3dh_i2c_data *obj)
 	if (!ret)
 		return 0;
 
+	if (obj->part == PART_LIS2DS12) {
+		obj->motion_misc.this_device = NULL;
+		return ret;
+	}
 	device_init_wakeup(dev, false);
 free_irq:
 	devm_free_irq(dev, irq, obj);
@@ -1646,7 +2089,7 @@ static int lis3dh_suspend(struct device *dev)
 	}
 
 	atomic_set(&obj->suspend, 1);
-	if (!obj->motion_armed)
+	if (!obj->motion_armed && !obj->step_mask)
 		LIS3DH_power(obj->hw, 0);
 	sensor_suspend = 1;
 	mutex_unlock(&lis3dh_op_mutex);
@@ -1666,9 +2109,19 @@ static int lis3dh_resume(struct device *dev)
 		return -EINVAL;
 	}
 
-	if (!obj->motion_armed) {
+	if (obj->step_mask) {
+		err = a83_acc_config(obj, enable_status);
+		mod_delayed_work(system_freezable_wq, &obj->step_work, 0);
+	} else if (!obj->motion_armed) {
 		LIS3DH_power(obj->hw, 1);
 		err = LIS3DH_Init(client, 0);
+		if (err && obj->part != PART_LIS3DH) {
+			if (obj->part == PART_KX023)
+				usleep_range(10000, 11000);
+			else
+				usleep_range(2000, 3000);
+			err = LIS3DH_Init(client, 0);
+		}
 	}
 	if (err) {
 		mutex_unlock(&lis3dh_op_mutex);
@@ -1713,6 +2166,15 @@ static int lis3dh_enable_nodata(int en)
 	if (en == 0)
 		power = false;
 
+	if (obj_i2c_data->part != PART_LIS3DH) {
+		mutex_lock(&lis3dh_op_mutex);
+		if (!sensor_suspend)
+			res = a83_acc_config(obj_i2c_data, power);
+		if (!res)
+			enable_status = power;
+		mutex_unlock(&lis3dh_op_mutex);
+		return res;
+	}
 	res = LIS3DH_SetPowerMode(obj_i2c_data->client, power);
 	if (res != LIS3DH_SUCCESS) {
 		pr_debug("LIS3DH_SetPowerMode fail!\n");
@@ -1723,10 +2185,43 @@ static int lis3dh_enable_nodata(int en)
 	return 0;
 }
 
+static int a83_acc_delay(struct lis3dh_i2c_data *obj, u64 ns)
+{
+	int ret = 0;
+	u8 odr;
+
+	if (obj->part == PART_KX023)
+		odr = ns < 10000000 ? KX023_ODR_200HZ :
+		      ns < 20000000 ? KX023_ODR_100HZ : KX023_ODR_50HZ;
+	else
+		/* Round up to the next supported rate for 5-10 ms requests. */
+		odr = ns < 10000000 ? LIS2DS12_HR_200HZ : LIS2DS12_HR_100HZ;
+
+	mutex_lock(&lis3dh_op_mutex);
+	if (obj->odr != odr) {
+		u8 old = obj->odr;
+
+		obj->odr = odr;
+		if (sensor_power && !sensor_suspend)
+			ret = a83_acc_config(obj, true);
+		if (ret) {
+			obj->odr = old;
+			if (obj->part == PART_LIS2DS12)
+				lis2ds12_config(obj->client, old);
+			else
+				a83_acc_config(obj, true);
+		}
+	}
+	mutex_unlock(&lis3dh_op_mutex);
+	return ret;
+}
+
 static int lis3dh_batch(int flag, int64_t samplingPeriodNs, int64_t maxBatchReportLatencyNs)
 {
 	int value = 0;
 
+	if (obj_i2c_data->part != PART_LIS3DH)
+		return a83_acc_delay(obj_i2c_data, samplingPeriodNs);
 	value = (int)samplingPeriodNs/1000/1000;
 	pr_debug("lis3dh_batch(%d), chip only use 1024HZ\n", value);
 	return 0;
@@ -1743,6 +2238,8 @@ static int lis3dh_set_delay(u64 ns)
 	int sample_delay = 0;
 	int err;
 
+	if (obj_i2c_data->part != PART_LIS3DH)
+		return a83_acc_delay(obj_i2c_data, ns);
 	value = (int)ns/1000/1000;
 	if (value <= 5)
 		sample_delay = LIS3DH_BW_200HZ;
@@ -1775,8 +2272,19 @@ static int lis3dh_set_delay(u64 ns)
 static int lis3dh_get_data(int *x, int *y, int *z, int *status)
 {
 	char buff[LIS3DH_BUFSIZE];
+	int ret;
 
-	LIS3DH_ReadSensorData(obj_i2c_data->client, buff, LIS3DH_BUFSIZE);
+	mutex_lock(&lis3dh_op_mutex);
+	ret = 0;
+	/* A failed ODR rollback may have left the KX023 in standby. */
+	if (obj_i2c_data->part == PART_KX023 && !sensor_suspend &&
+	    enable_status && !sensor_power)
+		ret = a83_acc_config(obj_i2c_data, true);
+	if (!ret)
+		ret = LIS3DH_ReadSensorData(obj_i2c_data->client, buff, LIS3DH_BUFSIZE);
+	mutex_unlock(&lis3dh_op_mutex);
+	if (ret)
+		return -EIO;
 
 	if (sscanf(buff, "%x %x %x", x, y, z) != 3)
 		return -1;
@@ -1798,6 +2306,15 @@ static int lis3dh_i2c_probe(struct i2c_client *client, const struct i2c_device_i
 
 	struct acc_control_path ctl = {0};
 	struct acc_data_path data = {0};
+	enum acc_part part = PART_LIS3DH;
+
+	if (of_machine_is_compatible("oppo,a83")) {
+		if (!lis3dh_init_flag)
+			return -ENODEV;
+		err = a83_acc_identify(client, &part);
+		if (err)
+			return err;
+	}
 
 	err = get_accel_dts_func(client->dev.of_node, hw);
 	if (err < 0) {
@@ -1815,9 +2332,17 @@ static int lis3dh_i2c_probe(struct i2c_client *client, const struct i2c_device_i
 
 	obj->hw = hw;
 
-	err = hwmsen_get_convert(obj->hw->direction, &obj->cvt);
+	obj->part = part;
+	obj->odr = part == PART_KX023 ? KX023_ODR_100HZ : LIS2DS12_HR_100HZ;
+	if (part == PART_LIS2DS12 && hw->direction == 8) {
+		/* OPPO mapping 8 negates all three axes without swapping X/Y. */
+		obj->cvt = (struct hwmsen_convert) { {-1, -1, -1}, {0, 1, 2} };
+	} else {
+		err = hwmsen_get_convert(obj->hw->direction, &obj->cvt);
+	}
 	if (err) {
 		pr_debug("invalid direction: %d\n", obj->hw->direction);
+		kfree(obj);
 		goto exit;
 	}
 
@@ -1844,10 +2369,9 @@ static int lis3dh_i2c_probe(struct i2c_client *client, const struct i2c_device_i
 
 	for (retry = 0; retry < 3; retry++) {
 		err = LIS3DH_Init(new_client, 1);
-		if (err) {
-			pr_debug("lis3dh_device init cilent fail time: %d\n", retry);
-			continue;
-		}
+		if (!err)
+			break;
+		usleep_range(1000, 1500);
 	}
 	if (err != 0)
 		goto exit_init_failed;
@@ -1874,7 +2398,7 @@ static int lis3dh_i2c_probe(struct i2c_client *client, const struct i2c_device_i
 	err = acc_register_control_path(&ctl);
 	if (err) {
 		pr_debug("register acc control path err\n");
-		goto exit_kfree;
+		goto exit_attrs;
 	}
 
 	data.get_data = lis3dh_get_data;
@@ -1882,7 +2406,7 @@ static int lis3dh_i2c_probe(struct i2c_client *client, const struct i2c_device_i
 	err = acc_register_data_path(&data);
 	if (err) {
 		pr_debug("register acc data path err\n");
-		goto exit_kfree;
+		goto exit_attrs;
 	}
 
 #ifdef USE_EARLY_SUSPEND
@@ -1892,22 +2416,50 @@ static int lis3dh_i2c_probe(struct i2c_client *client, const struct i2c_device_i
 	register_early_suspend(&obj->early_drv);
 #endif
 
-	if (of_machine_is_compatible("oppo,a83") && client->irq > 0) {
+	if (part == PART_LIS2DS12 && of_machine_is_compatible("oppo,a83")) {
+		err = lis2_step_init(client);
+		if (err) {
+			/* Recover the normal register bank for accelerometer use. */
+			dev_warn(&client->dev, "step configuration failed: %d\n", err);
+			LIS3DH_Init(client, 0);
+		} else {
+			err = lis3dh_motion_setup(obj);
+			if (err)
+				dev_warn(&client->dev, "step input unavailable: %d\n", err);
+		}
+	}
+	if (of_machine_is_compatible("oppo,a83") &&
+	    (part != PART_LIS2DS12 || obj->motion_misc.this_device)) {
+		const char *name = part == PART_LIS2DS12 ? "lis2ds12" :
+				   part == PART_KX023 ? "kx023" : "lis3dh";
+
+		obj->acc_info = proc_create_data("devinfo/Sensor_accel", 0444, NULL,
+						&a83_acc_info_fops, (void *)name);
+		if (!obj->acc_info)
+			dev_warn(&client->dev, "cannot publish Sensor_accel\n");
+	}
+	if (part == PART_LIS3DH && of_machine_is_compatible("oppo,a83") && client->irq > 0) {
 		err = lis3dh_motion_setup(obj);
 		if (err)
 			dev_warn(&client->dev, "significant motion unavailable: %d\n", err);
 	}
 
 	pr_debug("%s: OK\n", __func__);
+	dev_info(&client->dev, "accelerometer %s direction %d\n",
+		 acc_names[part], hw->direction);
 	lis3dh_init_flag = 0;
 	return 0;
 
+exit_attrs:
+	lis3dh_delete_attr(&lis3dh_init_info.platform_diver_addr->driver);
 exit_create_attr_failed:
 	misc_deregister(&lis3dh_device);
 exit_misc_device_register_failed:
 exit_init_failed:
 	/*i2c_detach_client(new_client); */
-exit_kfree:
+	i2c_set_clientdata(client, NULL);
+	obj_i2c_data = NULL;
+	lis3dh_i2c_client = NULL;
 	kfree(obj);
 exit:
 	dev_err(&client->dev, "LIS3DH probe failed: %d\n", err);
@@ -1922,7 +2474,15 @@ static int lis3dh_i2c_remove(struct i2c_client *client)
 
 	struct lis3dh_i2c_data *obj = i2c_get_clientdata(client);
 
-	if (obj->motion_misc.this_device) {
+	proc_remove(obj->acc_info);
+	if (obj->motion_misc.this_device && obj->part == PART_LIS2DS12) {
+		misc_deregister(&obj->motion_misc);
+		mutex_lock(&lis3dh_op_mutex);
+		obj->step_mask = 0;
+		i2c_smbus_write_byte_data(client, LIS2_FUNC_CTRL, 0);
+		mutex_unlock(&lis3dh_op_mutex);
+		cancel_delayed_work_sync(&obj->step_work);
+	} else if (obj->motion_misc.this_device) {
 		misc_deregister(&obj->motion_misc);
 		mutex_lock(&lis3dh_op_mutex);
 		lis3dh_motion_enable(obj, false);
@@ -1937,8 +2497,9 @@ static int lis3dh_i2c_remove(struct i2c_client *client)
 
 	misc_deregister(&lis3dh_device);
 	lis3dh_i2c_client = NULL;
-	i2c_unregister_device(client);
-	kfree(i2c_get_clientdata(client));
+	obj_i2c_data = NULL;
+	i2c_set_clientdata(client, NULL);
+	kfree(obj);
 	return 0;
 }
 /*----------------------------------------------------------------------------*/
