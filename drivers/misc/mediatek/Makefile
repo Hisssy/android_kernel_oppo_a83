@@ -183,3 +183,5 @@ obj-$(CONFIG_STMVL53L1)			+= vl53L1/
 ifeq ($(CONFIG_MTK_HAVE_EXTERNAL_VENDOR_PATH),y)
 obj-y += ../../../../$(subst $\",,$(CONFIG_MTK_EXTERNAL_VENDOR_PATH))
 endif
+
+obj-$(CONFIG_A83_PROJECT_INFO) += a83_project_info.o

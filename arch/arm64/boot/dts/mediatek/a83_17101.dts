@@ -14,6 +14,14 @@
 	compatible = "oppo,a83", "mediatek,mt6763";
 	model = "OPPO A83 (17101)";
 
+	/* LK updates these four cells in place before booting Linux. */
+	oppo_project {
+		nProject = <0>;
+		nModem = <0>;
+		nOperator = <0>;
+		nPCBVersion = <0>;
+	};
+
 	vibrator {
 		compatible = "mediatek,vibrator";
 		vib_timer = <30>;

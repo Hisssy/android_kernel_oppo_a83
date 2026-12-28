@@ -7,6 +7,13 @@ menuconfig MEDIATEK_SOLUTION
 	  Check this to enable MediaTek properity configuration.
 
 if MEDIATEK_SOLUTION
+
+config A83_PROJECT_INFO
+	bool "OPPO A83 LK project information"
+	depends on OF && PROC_FS
+	help
+	  Export the project data passed by LK under /proc/oppoVersion.
+
 config MTK_PLATFORM
 	string "MTK platform name"
 
