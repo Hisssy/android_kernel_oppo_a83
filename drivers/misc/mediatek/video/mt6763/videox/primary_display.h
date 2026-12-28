@@ -373,6 +373,9 @@ unsigned int primary_display_get_fps_nolock(void);
 int primary_display_get_original_width(void);
 int primary_display_get_original_height(void);
 int primary_display_lcm_ATA(void);
+#ifdef CONFIG_A83_LIVEDISPLAY
+int primary_display_set_rgb(const unsigned int rgb[3]);
+#endif
 int primary_display_setbacklight(unsigned int level);
 int primary_display_pause(PRIMARY_DISPLAY_CALLBACK callback,
 			  unsigned int user_data);

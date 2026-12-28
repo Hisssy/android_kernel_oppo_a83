@@ -696,6 +696,18 @@ static int disp_ccorr_write_coef_reg(struct cmdqRecStruct *cmdq,
 		mutex_lock(&g_gamma_global_lock);
 
 	ccorr = g_disp_ccorr_coef[id];
+#ifdef CONFIG_A83_LIVEDISPLAY
+	/* LOS has no MTK PQ daemon to upload the base calibration. Never
+	 * store this fallback in the array owned by disp_ccorr_set_coef().
+	 */
+	if (!ccorr && id == DISP_CCORR0) {
+		static struct DISP_CCORR_COEF_T identity = {
+			.coef = { {1024, 0, 0}, {0, 1024, 0}, {0, 0, 1024} },
+		};
+
+		ccorr = &identity;
+	}
+#endif
 	if (ccorr == NULL) {
 		CCORR_DBG("[%d] not initialized\n", id);
 		ret = -EFAULT;
@@ -1014,6 +1026,22 @@ int disp_ccorr_set_color_matrix(void *cmdq, int32_t matrix[16], int32_t hint)
 
 	return ret;
 }
+
+#ifdef CONFIG_A83_LIVEDISPLAY
+int disp_ccorr_set_livedisplay(void *cmdq, const unsigned int rgb[3])
+{
+	int i, ret = 0;
+
+	mutex_lock(&g_gamma_global_lock);
+	for (i = 0; i < 3; i++)
+		g_rgb_matrix[i][i] = DIV_ROUND_CLOSEST(rgb[i], 32U);
+	/* disp_ccorr_start replays the matrix after a suspended write. */
+	if (cmdq)
+		ret = disp_ccorr_write_coef_reg(cmdq, CCORR0_MODULE_NAMING, 0, 0);
+	mutex_unlock(&g_gamma_global_lock);
+	return ret;
+}
+#endif
 
 int disp_ccorr_set_RGB_Gain(int r, int g, int b)
 {

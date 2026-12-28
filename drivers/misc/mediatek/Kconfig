@@ -8,6 +8,12 @@ menuconfig MEDIATEK_SOLUTION
 
 if MEDIATEK_SOLUTION
 
+config A83_LIVEDISPLAY
+	bool "OPPO A83 LiveDisplay RGB calibration"
+	depends on FB && SYSFS && MACH_MT6763
+	help
+	  Provide the LineageOS fb0/rgb ABI using MT6763 CCORR.
+
 config A83_PROJECT_INFO
 	bool "OPPO A83 LK project information"
 	depends on OF && PROC_FS

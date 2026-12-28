@@ -8007,6 +8007,35 @@ int _set_backlight_by_cpu(unsigned int level)
 	return ret;
 }
 
+#ifdef CONFIG_A83_LIVEDISPLAY
+int primary_display_set_rgb(const unsigned int rgb[3])
+{
+	struct cmdqRecStruct *handle = NULL;
+	int ret;
+
+	_primary_path_switch_dst_lock();
+	_primary_path_lock(__func__);
+	if (pgc->state != DISP_ALIVE) {
+		ret = disp_ccorr_set_livedisplay(NULL, rgb);
+		goto out;
+	}
+	primary_display_idlemgr_kick(__func__, 0);
+	ret = cmdqRecCreate(CMDQ_SCENARIO_PRIMARY_DISP, &handle);
+	if (ret)
+		goto out;
+	cmdqRecReset(handle);
+	_cmdq_insert_wait_frame_done_token_mira(handle);
+	ret = disp_ccorr_set_livedisplay(handle, rgb);
+	if (!ret)
+		ret = cmdqRecFlushAsync(handle);
+	cmdqRecDestroy(handle);
+out:
+	_primary_path_unlock(__func__);
+	_primary_path_switch_dst_unlock();
+	return ret;
+}
+#endif
+
 int primary_display_setbacklight(unsigned int level)
 {
 	int ret = 0;

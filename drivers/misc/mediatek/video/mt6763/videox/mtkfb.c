@@ -2021,6 +2021,54 @@ static int init_framebuffer(struct fb_info *info)
 	return 0;
 }
 
+#ifdef CONFIG_A83_LIVEDISPLAY
+static DEFINE_MUTEX(a83_rgb_lock);
+static unsigned int a83_rgb[3] = {32768, 32768, 32768};
+
+static ssize_t rgb_show(struct device *dev, struct device_attribute *attr,
+			char *buf)
+{
+	ssize_t n;
+
+	mutex_lock(&a83_rgb_lock);
+	n = scnprintf(buf, PAGE_SIZE, "%u %u %u\n",
+		      a83_rgb[0], a83_rgb[1], a83_rgb[2]);
+	mutex_unlock(&a83_rgb_lock);
+	return n;
+}
+
+static ssize_t rgb_store(struct device *dev, struct device_attribute *attr,
+			 const char *buf, size_t count)
+{
+	unsigned int rgb[3];
+	char text[32], *p, *field;
+	int i, ret;
+
+	if (!count || count >= sizeof(text) || memchr(buf, 0, count))
+		return -EINVAL;
+	memcpy(text, buf, count);
+	text[count] = 0;
+	p = strim(text);
+	for (i = 0; i < 3; i++) {
+		field = strsep(&p, " ");
+		if (!field || kstrtouint(field, 10, &rgb[i]) ||
+		    rgb[i] > 32768)
+			return -EINVAL;
+		/* Very warm temperatures can request zero blue. */
+		rgb[i] = max(rgb[i], 255U);
+	}
+	if (p)
+		return -EINVAL;
+	mutex_lock(&a83_rgb_lock);
+	ret = primary_display_set_rgb(rgb);
+	if (!ret)
+		memcpy(a83_rgb, rgb, sizeof(rgb));
+	mutex_unlock(&a83_rgb_lock);
+	return ret ? ret : (ssize_t)count;
+}
+static DEVICE_ATTR(rgb, 0660, rgb_show, rgb_store);
+#endif
+
 /* Free driver resources. Can be called to rollback an aborted initialization
  * sequence.
  */
@@ -2030,6 +2078,9 @@ static void mtkfb_free_resources(struct mtkfb_device *fbdev, int state)
 
 	switch (state) {
 	case MTKFB_ACTIVE:
+#ifdef CONFIG_A83_LIVEDISPLAY
+		device_remove_file(fbdev->fb_info->dev, &dev_attr_rgb);
+#endif
 		r = unregister_framebuffer(fbdev->fb_info);
 		ASSERT(r == 0);
 	/* lint -fallthrough */
@@ -2638,6 +2689,10 @@ static int mtkfb_probe(struct platform_device *pdev)
 		goto cleanup;
 	}
 	DISPMSG("register_framebuffer done\n");
+#ifdef CONFIG_A83_LIVEDISPLAY
+	if (device_create_file(fbi->dev, &dev_attr_rgb))
+		pr_warn("mtkfb: failed to register LiveDisplay rgb\n");
+#endif
 
 #if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) &&                               \
 	(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
