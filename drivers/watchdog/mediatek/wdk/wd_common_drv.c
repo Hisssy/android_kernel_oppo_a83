@@ -23,6 +23,7 @@
 #include <linux/uaccess.h>
 #include <linux/spinlock.h>
 #include <linux/rtc.h>
+#include <linux/hrtimer.h>
 #include <linux/cpu.h>
 #include <linux/jiffies.h>
 #ifdef CONFIG_MTK_AEE_IPANIC
@@ -534,6 +535,19 @@ static void kwdt_process_kick(int local_bit, int cpu,
 #endif
 }
 
+/* Like 4.9 usleep_range(), but periodic kicks are idle time, not load.
+ * Keep the absolute deadline and retry early wakes, including CPU hotplug.
+ */
+static void kwdt_sleep(unsigned long interval)
+{
+	ktime_t deadline = ktime_add_us(ktime_get(), interval);
+	u64 slack = (u64)SOFT_KICK_RANGE * NSEC_PER_USEC;
+
+	do {
+		__set_current_state(TASK_IDLE);
+	} while (schedule_hrtimeout_range(&deadline, slack, HRTIMER_MODE_ABS));
+}
+
 static int kwdt_thread(void *arg)
 {
 	struct sched_param param = {.sched_priority = 99 };
@@ -658,10 +672,9 @@ static int kwdt_thread(void *arg)
 		}
 
 #ifdef KWDT_KICK_TIME_ALIGN
-		usleep_range(curInterval, curInterval + SOFT_KICK_RANGE);
+		kwdt_sleep(curInterval);
 #else
-		usleep_range(g_kinterval*1000*1000,
-			g_kinterval*1000*1000 + SOFT_KICK_RANGE);
+		kwdt_sleep(g_kinterval*1000*1000);
 #endif
 
 #ifdef CONFIG_MTK_AEE_POWERKEY_HANG_DETECT
