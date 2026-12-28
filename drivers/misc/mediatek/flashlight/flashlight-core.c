@@ -834,6 +834,8 @@ static long _flashlight_ioctl(
 		mutex_unlock(&fl_mutex);
 		break;
 
+	case FLASH_IOC_GET_PRE_ON_TIME_MS_DUTY:
+	case FLASH_IOC_GET_PRE_ON_TIME_MS:
 	case FLASH_IOC_GET_DUTY_NUMBER:
 	case FLASH_IOC_GET_DUTY_CURRENT:
 	case FLASH_IOC_GET_HW_FAULT:

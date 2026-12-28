@@ -55,7 +55,6 @@
 #define LM3642_ENABLE_STANDBY (0x00)
 #define LM3642_ENABLE_TORCH (0x02)
 #define LM3642_ENABLE_FLASH (0x03)
-#define LM3642_A83_OUTPUT_ENABLE BIT(5)
 #define LM3642_A83_HW_TIMEOUT 500
 
 #define LM3642_REG_FLAG (0x0B)
@@ -111,11 +110,73 @@ static const unsigned char lm3642lt_flash_level[LM3642_LEVEL_NUM] = {
 	0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F
 };
 
-/* Rear flash settings verified on the A.40 board. */
-static const u8 lm3642_a83_levels[] = {
-	0x10, 0x20, 0x30, 0x40, 0x02, 0x03, 0x04,
-	0x05, 0x06, 0x07, 0x08, 0x09, 0x0a,
+/* A.40 strobe_getPartId reads register zero. The AW3642 driver
+ * rewrites its dummy 0x64 address to 0x63, shared with LM3642.
+ * Use one client per physical address and expose one rear HAL channel.
+ */
+struct a83_strobe {
+	const char *name;
+	u8 addr, id;
+	u8 control, standby, torch, flash;
+	u8 torch_reg, flash_reg;
+	u8 levels[13];
+	u8 setup[5][2];
+	u8 count;
 };
+
+static const struct a83_strobe a83_strobes[] = {
+	{
+		.name = "flashlights-lm3642", .addr = 0x63, .id = 0,
+		.control = 0x0a, .standby = 0, .torch = 0x22, .flash = 0x23,
+		.torch_reg = 9, .flash_reg = 9,
+		.levels = { 0x10, 0x20, 0x30, 0x40, 2, 3, 4, 5, 6, 7, 8, 9, 10 },
+		.setup = { { 0x0a, 0 }, { 8, 4 } }, .count = 2,
+	}, {
+		.name = "flashlights-mp3331", .addr = 0x67, .id = 0x18,
+		.control = 1, .standby = 0xe0, .torch = 0x14, .flash = 0x16,
+		.torch_reg = 0x0a, .flash_reg = 6,
+		.levels = { 3, 4, 6, 7, 9, 12, 15, 18, 21, 24, 27, 30, 33 },
+		.setup = { { 1, 0xa0 }, { 2, 0x0b }, { 3, 0xf0 },
+			   { 4, 0xff }, { 5, 0x14 } }, .count = 5,
+	}, {
+		.name = "flashlights-aw3642", .addr = 0x63, .id = 0x36,
+		.control = 1, .standby = 0, .torch = 0x0b, .flash = 0x0f,
+		.torch_reg = 5, .flash_reg = 3,
+		.levels = { 15, 23, 31, 39, 11, 15, 19, 23, 27, 31, 35, 39, 43 },
+		.setup = { { 1, 0 }, { 3, 0x3f }, { 5, 0x3f }, { 8, 0x19 } },
+		.count = 4,
+	},
+};
+static const struct a83_strobe *strobe;
+
+/* Both clients may arrive after the platform probe. As on A.40,
+ * select on first use under lm3642_mutex and only cache success.
+ */
+static struct i2c_client *a83_main, *a83_mp;
+
+static int a83_select_strobe(void)
+{
+	int retry, main_id;
+
+	if (strobe)
+		return 0;
+	for (retry = 0; retry < 3; retry++) {
+		usleep_range(1000, 1500);
+		main_id = a83_main ? i2c_smbus_read_byte_data(a83_main, 0) : -ENODEV;
+		if (main_id == a83_strobes[0].id)
+			strobe = &a83_strobes[0];
+		else if (a83_mp && i2c_smbus_read_byte_data(a83_mp, 0) == a83_strobes[1].id)
+			strobe = &a83_strobes[1];
+		else if (main_id == a83_strobes[2].id)
+			strobe = &a83_strobes[2];
+		else
+			continue;
+		lm3642_i2c_client = strobe->addr == 0x63 ? a83_main : a83_mp;
+		dev_info(&lm3642_i2c_client->dev, "%s id 0x%02x\n", strobe->name, strobe->id);
+		return 0;
+	}
+	return -ENODEV;
+}
 
 static int lm3642_level = -1;
 
@@ -130,7 +191,7 @@ static int lm3642_is_torch(int level)
 static int lm3642_verify_level(int level)
 {
 	if (lm3642_a83)
-		return clamp_t(int, level, 0, ARRAY_SIZE(lm3642_a83_levels) - 1);
+		return clamp_t(int, level, 0, ARRAY_SIZE(a83_strobes[0].levels) - 1);
 	if (level < 0)
 		level = 0;
 	else if (level >= LM3642_LEVEL_NUM)
@@ -143,8 +204,11 @@ static int lm3642_verify_level(int level)
 static int lm3642_write_reg(struct i2c_client *client, u8 reg, u8 val)
 {
 	int ret;
-	struct lm3642_chip_data *chip = i2c_get_clientdata(client);
+	struct lm3642_chip_data *chip;
 
+	if (!client)
+		return -ENODEV;
+	chip = i2c_get_clientdata(client);
 	mutex_lock(&chip->lock);
 	ret = i2c_smbus_write_byte_data(client, reg, val);
 	mutex_unlock(&chip->lock);
@@ -158,8 +222,11 @@ static int lm3642_write_reg(struct i2c_client *client, u8 reg, u8 val)
 static int lm3642_read_reg(struct i2c_client *client, u8 reg)
 {
 	int val = 0;
-	struct lm3642_chip_data *chip = i2c_get_clientdata(client);
+	struct lm3642_chip_data *chip;
 
+	if (!client)
+		return -ENODEV;
+	chip = i2c_get_clientdata(client);
 	mutex_lock(&chip->lock);
 	val = i2c_smbus_read_byte_data(client, reg);
 	mutex_unlock(&chip->lock);
@@ -181,8 +248,10 @@ static int lm3642_enable(void)
 		val = LM3642_ENABLE_FLASH;
 	}
 
-	if (lm3642_a83)
-		val |= LM3642_A83_OUTPUT_ENABLE;
+	if (strobe) {
+		reg = strobe->control;
+		val = lm3642_is_torch(lm3642_level) ? strobe->flash : strobe->torch;
+	}
 
 	return lm3642_write_reg(lm3642_i2c_client, reg, val);
 }
@@ -194,6 +263,10 @@ static int lm3642_disable(void)
 
 	reg = LM3642_REG_ENABLE;
 	val = LM3642_ENABLE_STANDBY;
+	if (strobe) {
+		reg = strobe->control;
+		val = strobe->standby;
+	}
 
 	return lm3642_write_reg(lm3642_i2c_client, reg, val);
 }
@@ -204,12 +277,18 @@ static int lm3642_set_level(int level)
 	unsigned char reg, val;
 
 	level = lm3642_verify_level(level);
-	lm3642_level = level;
+	if (strobe) {
+		int ret;
 
+		reg = lm3642_is_torch(level) ? strobe->flash_reg : strobe->torch_reg;
+		ret = lm3642_write_reg(lm3642_i2c_client, reg, strobe->levels[level]);
+		if (!ret)
+			lm3642_level = level;
+		return ret;
+	}
+	lm3642_level = level;
 	reg = LM3642_REG_CURRENT_CONTROL;
-	if (lm3642_a83)
-		val = lm3642_a83_levels[level];
-	else if (is_lm3642lt)
+	if (is_lm3642lt)
 		val = lm3642lt_flash_level[level];
 	else
 		val = lm3642_flash_level[level];
@@ -227,6 +306,22 @@ int lm3642_init(void)
 {
 	int ret;
 
+	if (lm3642_a83) {
+		int i;
+
+		ret = a83_select_strobe();
+		if (ret)
+			return ret;
+
+		for (i = 0; i < strobe->count; i++) {
+			ret = lm3642_write_reg(lm3642_i2c_client,
+					strobe->setup[i][0], strobe->setup[i][1]);
+			if (ret)
+				return ret;
+		}
+		return lm3642_set_level(0);
+	}
+
 	/* get silicon revision */
 	is_lm3642lt = lm3642_read_reg(
 			lm3642_i2c_client, LM3642_REG_SILICON_REVISION);
@@ -239,14 +334,6 @@ int lm3642_init(void)
 	if (ret)
 		return ret;
 
-	if (lm3642_a83) {
-		ret = lm3642_write_reg(lm3642_i2c_client,
-				LM3642_REG_FLASH_FEATURE, 0x04);
-		if (ret)
-			return ret;
-		return lm3642_set_level(0);
-	}
-
 	/* set flash ramp time and timeout */
 	ret = lm3642_write_reg(lm3642_i2c_client, LM3642_REG_FLASH_FEATURE,
 			LM3642_INDUCTOR_CURRENT_LIMIT |
@@ -254,14 +341,6 @@ int lm3642_init(void)
 			LM3642_FLASH_TIMEOUT);
 
 	return ret;
-}
-
-/* flashlight uninit */
-int lm3642_uninit(void)
-{
-	lm3642_disable();
-
-	return 0;
 }
 
 /******************************************************************************
@@ -286,10 +365,49 @@ static enum hrtimer_restart lm3642_timer_func(struct hrtimer *timer)
 /******************************************************************************
  * Flashlight operations
  *****************************************************************************/
-static int lm3642_ioctl(unsigned int cmd, unsigned long arg)
+/*
+ * Some A83 HAL paths issue SET_DUTY/SET_ONOFF without SET_DRIVER.
+ * Track setup independently of explicit references. Never count a lazy
+ * request as an open, or reset the selected level between DUTY and ON.
+ * Called with lm3642_mutex held. The timeout worker takes only chip->lock.
+ */
+static bool a83_ready;
+
+static int a83_prepare_light(void)
+{
+	int ret;
+
+	if (a83_ready)
+		return 0;
+
+	ret = lm3642_init();
+	if (ret) {
+		pr_warn_ratelimited("A83 strobe setup failed: %d\n", ret);
+		return ret;
+	}
+	a83_ready = true;
+	return 0;
+}
+
+static int lm3642_stop(void)
+{
+	int ret;
+
+	if (lm3642_a83 && !a83_ready)
+		return 0;
+
+	hrtimer_cancel(&lm3642_timer);
+	cancel_work_sync(&lm3642_work);
+	ret = lm3642_disable();
+	if (!ret && !use_count)
+		a83_ready = false;
+	return ret;
+}
+
+static int lm3642_ioctl_locked(unsigned int cmd, unsigned long arg)
 {
 	struct flashlight_dev_arg *fl_arg;
-	int channel;
+	int channel, ret;
 	ktime_t ktime;
 	unsigned int s;
 	unsigned int ns;
@@ -297,7 +415,23 @@ static int lm3642_ioctl(unsigned int cmd, unsigned long arg)
 	fl_arg = (struct flashlight_dev_arg *)arg;
 	channel = fl_arg->channel;
 
+	if (lm3642_a83 && (cmd == FLASH_IOC_SET_DUTY ||
+			   (cmd == FLASH_IOC_SET_ONOFF && fl_arg->arg == 1))) {
+		ret = a83_prepare_light();
+		if (ret)
+			return ret;
+	}
+
 	switch (cmd) {
+	case FLASH_IOC_PRE_ON:
+	case FLASH_IOC_GET_PRE_ON_TIME_MS_DUTY:
+	case FLASH_IOC_GET_PRE_ON_TIME_MS:
+		if (!lm3642_a83)
+			return -ENOTTY;
+		/* These direct I2C strobes require no separate pre-on phase. */
+		fl_arg->arg = 0;
+		return 0;
+
 	case FLASH_IOC_SET_TIME_OUT_TIME_MS:
 		pr_debug("FLASH_IOC_SET_TIME_OUT_TIME_MS(%d): %d\n",
 				channel, (int)fl_arg->arg);
@@ -307,30 +441,42 @@ static int lm3642_ioctl(unsigned int cmd, unsigned long arg)
 	case FLASH_IOC_SET_DUTY:
 		pr_debug("FLASH_IOC_SET_DUTY(%d): %d\n",
 				channel, (int)fl_arg->arg);
-		lm3642_set_level(fl_arg->arg);
-		break;
+		ret = lm3642_set_level(fl_arg->arg);
+		if (ret && lm3642_a83)
+			lm3642_stop();
+		return ret;
 
 	case FLASH_IOC_SET_ONOFF:
 		pr_debug("FLASH_IOC_SET_ONOFF(%d): %d\n",
 				channel, (int)fl_arg->arg);
 		if (fl_arg->arg == 1) {
-			if (lm3642_timeout_ms) {
-				s = lm3642_timeout_ms / 1000;
-				ns = lm3642_timeout_ms % 1000 * 1000000;
+			unsigned int timeout = lm3642_timeout_ms;
+
+			hrtimer_cancel(&lm3642_timer);
+			cancel_work_sync(&lm3642_work);
+
+			if (strobe && lm3642_level >= LM3642_LEVEL_TORCH &&
+			    (!timeout || timeout > LM3642_A83_HW_TIMEOUT))
+				timeout = LM3642_A83_HW_TIMEOUT;
+			ret = lm3642_enable();
+			if (ret) {
+				lm3642_stop();
+				return ret;
+			}
+			if (timeout) {
+				s = timeout / 1000;
+				ns = timeout % 1000 * 1000000;
 				ktime = ktime_set(s, ns);
 				hrtimer_start(&lm3642_timer, ktime,
 						HRTIMER_MODE_REL);
 			}
-			lm3642_enable();
-		} else {
-			lm3642_disable();
-			hrtimer_cancel(&lm3642_timer);
+			return 0;
 		}
-		break;
+		return lm3642_stop();
 
 	case FLASH_IOC_GET_DUTY_NUMBER:
 		pr_debug("FLASH_IOC_GET_DUTY_NUMBER(%d)\n", channel);
-		fl_arg->arg = lm3642_a83 ? ARRAY_SIZE(lm3642_a83_levels) : LM3642_LEVEL_NUM;
+		fl_arg->arg = lm3642_a83 ? ARRAY_SIZE(a83_strobes[0].levels) : LM3642_LEVEL_NUM;
 		break;
 
 	case FLASH_IOC_GET_MAX_TORCH_DUTY:
@@ -364,6 +510,16 @@ static int lm3642_ioctl(unsigned int cmd, unsigned long arg)
 	return 0;
 }
 
+static int lm3642_ioctl(unsigned int cmd, unsigned long arg)
+{
+	int ret;
+
+	mutex_lock(&lm3642_mutex);
+	ret = lm3642_ioctl_locked(cmd, arg);
+	mutex_unlock(&lm3642_mutex);
+	return ret;
+}
+
 static int lm3642_open(void)
 {
 	/* Move to set driver for saving power */
@@ -384,15 +540,17 @@ static int lm3642_set_driver(int set)
 	mutex_lock(&lm3642_mutex);
 	if (set) {
 		if (!use_count)
-			ret = lm3642_init();
-		use_count++;
+			ret = lm3642_a83 ? a83_prepare_light() : lm3642_init();
+		if (!ret)
+			use_count++;
 		pr_debug("Set driver: %d\n", use_count);
 	} else {
-		use_count--;
-		if (!use_count)
-			ret = lm3642_uninit();
-		if (use_count < 0)
-			use_count = 0;
+		if (use_count > 0) {
+			if (!--use_count)
+				ret = lm3642_stop();
+		} else if (lm3642_a83) {
+			ret = lm3642_stop();
+		}
 		pr_debug("Unset driver: %d\n", use_count);
 	}
 	mutex_unlock(&lm3642_mutex);
@@ -402,15 +560,23 @@ static int lm3642_set_driver(int set)
 
 static ssize_t lm3642_strobe_store(struct flashlight_arg arg)
 {
-	lm3642_set_driver(1);
-	lm3642_set_level(arg.level);
-	lm3642_timeout_ms = 0;
-	lm3642_enable();
-	msleep(arg.dur);
-	lm3642_disable();
-	lm3642_set_driver(0);
+	int ret = lm3642_set_driver(1);
+	unsigned int duration = arg.dur;
 
-	return 0;
+	if (ret)
+		return ret;
+	if (strobe && arg.level >= LM3642_LEVEL_TORCH)
+		duration = min_t(unsigned int, duration, LM3642_A83_HW_TIMEOUT);
+	mutex_lock(&lm3642_mutex);
+	ret = lm3642_set_level(arg.level);
+	if (!ret)
+		ret = lm3642_enable();
+	if (!ret)
+		msleep(duration);
+	lm3642_stop();
+	mutex_unlock(&lm3642_mutex);
+	lm3642_set_driver(0);
+	return ret;
 }
 
 static struct flashlight_operations lm3642_ops = {
@@ -471,7 +637,7 @@ static int lm3642_parse_dt(struct device *dev,
 		if (of_property_read_u32(cnp, "part", &pdata->dev_id[i].part))
 			goto err_node_put;
 		snprintf(pdata->dev_id[i].name, FLASHLIGHT_NAME_SIZE,
-				LM3642_NAME);
+				"%s", lm3642_a83 ? "flashlights-a83" : LM3642_NAME);
 		pdata->dev_id[i].channel = i;
 		pdata->dev_id[i].decouple = decouple;
 
@@ -505,6 +671,9 @@ static int lm3642_i2c_probe(
 		goto err_out;
 	}
 
+	if (lm3642_a83 && client->addr != 0x63 && client->addr != 0x67)
+		return -ENODEV;
+
 	/* init chip private data */
 	chip = kzalloc(sizeof(struct lm3642_chip_data), GFP_KERNEL);
 	if (!chip) {
@@ -514,13 +683,21 @@ static int lm3642_i2c_probe(
 	chip->client = client;
 
 	i2c_set_clientdata(client, chip);
-	lm3642_i2c_client = client;
 
 	/* init mutex and spinlock */
 	mutex_init(&chip->lock);
 
 	/* init chip hw */
 	lm3642_chip_init(chip);
+
+	mutex_lock(&lm3642_mutex);
+	if (!lm3642_a83)
+		lm3642_i2c_client = client;
+	else if (client->addr == 0x63)
+		a83_main = client;
+	else
+		a83_mp = client;
+	mutex_unlock(&lm3642_mutex);
 
 	pr_debug("i2c probe done.\n");
 
@@ -538,7 +715,20 @@ static int lm3642_i2c_remove(struct i2c_client *client)
 
 	client->dev.platform_data = NULL;
 
-	/* free resource */
+	mutex_lock(&lm3642_mutex);
+	if (client == a83_main)
+		a83_main = NULL;
+	if (client == a83_mp)
+		a83_mp = NULL;
+	if (client == lm3642_i2c_client) {
+		lm3642_stop();
+		a83_ready = false;
+		lm3642_i2c_client = NULL;
+		strobe = NULL;
+		use_count = 0;
+	}
+	i2c_set_clientdata(client, NULL);
+	mutex_unlock(&lm3642_mutex);
 	kfree(chip);
 
 	pr_debug("Remove done.\n");
@@ -555,6 +745,7 @@ MODULE_DEVICE_TABLE(i2c, lm3642_i2c_id);
 #ifdef CONFIG_OF
 static const struct of_device_id lm3642_i2c_of_match[] = {
 	{.compatible = LM3642_DTNAME_I2C},
+	{.compatible = "oppo,a83-mp3331"},
 	{},
 };
 MODULE_DEVICE_TABLE(of, lm3642_i2c_of_match);
@@ -563,6 +754,7 @@ MODULE_DEVICE_TABLE(of, lm3642_i2c_of_match);
 static struct i2c_driver lm3642_i2c_driver = {
 	.driver = {
 		.name = LM3642_NAME,
+		.suppress_bind_attrs = true,
 #ifdef CONFIG_OF
 		.of_match_table = lm3642_i2c_of_match,
 #endif
@@ -578,7 +770,6 @@ static struct i2c_driver lm3642_i2c_driver = {
 static int lm3642_probe(struct platform_device *pdev)
 {
 	struct lm3642_platform_data *pdata = dev_get_platdata(&pdev->dev);
-	struct lm3642_chip_data *chip = NULL;
 	int err;
 	int i;
 
@@ -634,9 +825,7 @@ static int lm3642_probe(struct platform_device *pdev)
 
 	return 0;
 err_free:
-	chip = i2c_get_clientdata(lm3642_i2c_client);
-	i2c_set_clientdata(lm3642_i2c_client, NULL);
-	kfree(chip);
+	i2c_del_driver(&lm3642_i2c_driver);
 	return err;
 }
 
@@ -646,8 +835,6 @@ static int lm3642_remove(struct platform_device *pdev)
 	int i;
 
 	pr_debug("Remove start.\n");
-
-	i2c_del_driver(&lm3642_i2c_driver);
 
 	pdev->dev.platform_data = NULL;
 
@@ -659,8 +846,9 @@ static int lm3642_remove(struct platform_device *pdev)
 	else
 		flashlight_dev_unregister(LM3642_NAME);
 
-	/* flush work queue */
-	flush_work(&lm3642_work);
+	hrtimer_cancel(&lm3642_timer);
+	cancel_work_sync(&lm3642_work);
+	i2c_del_driver(&lm3642_i2c_driver);
 
 	pr_debug("Remove done.\n");
 

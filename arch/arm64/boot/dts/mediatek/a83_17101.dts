@@ -721,6 +721,12 @@
 		reg = <0x63>;
 	};
 
+	/* MP3331. AW3642 shares the LM3642 address above. */
+	strobe@67 {
+		compatible = "oppo,a83-mp3331";
+		reg = <0x67>;
+	};
+
 	camera_main@1a {
 		compatible = "mediatek,camera_main";
 		reg = <0x1a>;
