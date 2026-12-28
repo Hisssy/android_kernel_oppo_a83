@@ -1405,6 +1405,37 @@ static ssize_t tscpu_write
 	return -EINVAL;
 }
 
+#ifdef CONFIG_MACH_MT6763
+/* Publish the existing MT6763 samples without adding periodic work or
+ * attaching trips/coolers. The original mtktscpu zone protects the SoC.
+ */
+static struct thermal_zone_device *mt6763_cpu_zone, *mt6763_gpu_zone;
+
+static int mt6763_cpu_temp(struct thermal_zone_device *tz, int *temp)
+{
+	if (!tscpu_is_temp_valid())
+		return -EAGAIN;
+	*temp = get_immediate_mcucci_wrap(); /* max(TS_MCU1, TS_MCU2) */
+	return *temp == -127000 ? -EAGAIN : 0;
+}
+
+static int mt6763_gpu_temp(struct thermal_zone_device *tz, int *temp)
+{
+	if (!tscpu_is_temp_valid())
+		return -EAGAIN;
+	*temp = get_immediate_gpu_wrap(); /* TS_MCU3 */
+	return *temp == -127000 ? -EAGAIN : 0;
+}
+
+static struct thermal_zone_device_ops mt6763_cpu_ops = {
+	.get_temp = mt6763_cpu_temp,
+};
+
+static struct thermal_zone_device_ops mt6763_gpu_ops = {
+	.get_temp = mt6763_gpu_temp,
+};
+#endif
+
 static int tscpu_register_thermal(void)
 {
 
@@ -2466,8 +2497,15 @@ static int __init tscpu_init(void)
 		goto err_unreg;
 	}
 
+#ifdef CONFIG_MACH_MT6763
+	mt6763_cpu_zone = thermal_zone_device_register("cpu-thermal", 0, 0,
+			NULL, &mt6763_cpu_ops, NULL, 0, 0);
+	mt6763_gpu_zone = thermal_zone_device_register("gpu-thermal", 0, 0,
+			NULL, &mt6763_gpu_ops, NULL, 0, 0);
+	if (IS_ERR(mt6763_cpu_zone) || IS_ERR(mt6763_gpu_zone))
+		tscpu_warn("CPU/GPU telemetry zone registration failed\n");
+#endif
 	tscpu_create_fs();
-
 
 	return 0;
 
@@ -2486,6 +2524,12 @@ static void __exit tscpu_exit(void)
 		kthread_stop(ktp_thread_handle);
 #endif
 
+#ifdef CONFIG_MACH_MT6763
+	if (!IS_ERR_OR_NULL(mt6763_gpu_zone))
+		thermal_zone_device_unregister(mt6763_gpu_zone);
+	if (!IS_ERR_OR_NULL(mt6763_cpu_zone))
+		thermal_zone_device_unregister(mt6763_cpu_zone);
+#endif
 	tscpu_unregister_thermal();
 
 #if THERMAL_DRV_UPDATE_TEMP_DIRECT_TO_MET
