@@ -128,7 +128,45 @@
 	status = "okay";
 };
 
+/* A.40 uses GPIO107 to enable the external GPS low-noise amplifier.
+ * WMT also reads pinctrl-1 / pins_cmd_dat to report the LNA GPIO. */
+&consys {
+	pinctrl-names = "default", "gps_lna_state_init",
+			"gps_lna_state_oh", "gps_lna_state_ol";
+	pinctrl-0 = <&a83_consys_default>;
+	pinctrl-1 = <&a83_gps_lna_init>;
+	pinctrl-2 = <&a83_gps_lna_high>;
+	pinctrl-3 = <&a83_gps_lna_low>;
+};
+
 &pio {
+	a83_consys_default: consys-default {};
+
+	a83_gps_lna_init: gps-lna-init {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO107__FUNC_GPIO107>;
+			slew-rate = <0>;
+			bias-disable;
+			output-low;
+		};
+	};
+
+	a83_gps_lna_high: gps-lna-high {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO107__FUNC_GPIO107>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+
+	a83_gps_lna_low: gps-lna-low {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO107__FUNC_GPIO107>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+
 	uart0_gpio_def_cfg: uart0-gpio-default {};
 
 	uart0_rx_set_cfg: uart0-rx-set {
