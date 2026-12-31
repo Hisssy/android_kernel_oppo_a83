@@ -12,6 +12,7 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/sched.h>
 #include <mt-plat/mtk_gpu_utility.h>
 #include <mt-plat/fpsgo_common.h>
 
@@ -202,7 +203,21 @@ int ged_bridge_gpu_hint_to_cpu(
 		struct GED_BRIDGE_IN_GPU_HINT_TO_CPU *in,
 		struct GED_BRIDGE_OUT_GPU_HINT_TO_CPU *out)
 {
-	int ret = 0;
+	int ret;
+	/* HWUI can report a blocked RenderThread, never another process. */
+	struct task_struct *target;
+	bool own_thread;
+
+	rcu_read_lock();
+	target = pid_task(find_vpid(in->tid), PIDTYPE_PID);
+	own_thread = target && same_thread_group(current, target);
+	rcu_read_unlock();
+	if (!own_thread) {
+		out->eError = GED_ERROR_INVALID_PARAMS;
+		out->boost_flag = 0;
+		out->boost_value = 0;
+		return 0;
+	}
 
 	ret = fpsgo_notify_gpu_block(in->tid, in->i32BridgeFD, in->hint);
 
