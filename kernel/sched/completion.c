@@ -142,6 +142,23 @@ wait_for_completion_timeout(struct completion *x, unsigned long timeout)
 }
 EXPORT_SYMBOL(wait_for_completion_timeout);
 
+/* Idle event loops only. Outstanding work must still count towards load. */
+unsigned long __sched
+wait_for_completion_idle_timeout(struct completion *x, unsigned long timeout)
+{
+	return wait_for_common(x, timeout, TASK_IDLE);
+}
+EXPORT_SYMBOL(wait_for_completion_idle_timeout);
+
+int __sched wait_for_completion_idle_killable(struct completion *x)
+{
+	long ret = wait_for_common(x, MAX_SCHEDULE_TIMEOUT,
+				   TASK_KILLABLE | TASK_NOLOAD);
+
+	return ret == -ERESTARTSYS ? -ERESTARTSYS : 0;
+}
+EXPORT_SYMBOL(wait_for_completion_idle_killable);
+
 /**
  * wait_for_completion_io: - waits for completion of a task
  * @x:  holds the state of this particular completion

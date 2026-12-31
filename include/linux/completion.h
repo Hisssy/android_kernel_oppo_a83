@@ -88,6 +88,9 @@ static inline void reinit_completion(struct completion *x)
 	x->done = 0;
 }
 
+extern unsigned long wait_for_completion_idle_timeout(struct completion *x,
+						      unsigned long timeout);
+extern int wait_for_completion_idle_killable(struct completion *x);
 extern void wait_for_completion(struct completion *);
 extern void wait_for_completion_io(struct completion *);
 extern int wait_for_completion_interruptible(struct completion *x);

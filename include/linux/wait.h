@@ -336,6 +336,15 @@ do {									\
 	__wait_event(wq, condition);					\
 } while (0)
 
+/* For an idle worker waiting for its next event, never for outstanding I/O. */
+#define wait_event_idle(wq, condition)					\
+do {									\
+	might_sleep();							\
+	if (!(condition))						\
+		(void)___wait_event(wq, condition, TASK_IDLE, 0, 0,	\
+				    schedule());				\
+} while (0)
+
 #define __io_wait_event(wq, condition)					\
 	(void)___wait_event(wq, condition, TASK_UNINTERRUPTIBLE, 0, 0,	\
 			    io_schedule())
