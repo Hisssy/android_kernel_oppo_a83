@@ -134,7 +134,7 @@ static int fsm_poll_main(void *data)
 			}
 		}
 next:
-		msleep(POLLING_INTERVAL_TIME);
+		msleep_idle(POLLING_INTERVAL_TIME);
 	}
 	return 0;
 }

@@ -543,7 +543,7 @@ static int primary_display_check_recovery_worker_kthread(void *data)
 	sched_setscheduler(current, SCHED_RR, &param);
 
 	while (1) {
-		msleep(2000); /*2s*/
+		msleep_idle(2000); /*2s*/
 		ret = wait_event_interruptible(
 		    _check_task_wq, atomic_read(&_check_task_wakeup));
 		if (ret < 0) {
@@ -963,7 +963,7 @@ static int external_display_check_recovery_worker_kthread(void *data)
 	sched_setscheduler(current, SCHED_RR, &param);
 
 	while (1) {
-		msleep(2000); /*2s*/
+		msleep_idle(2000); /*2s*/
 		ret = wait_event_interruptible(
 		    extd_check_task_wq, atomic_read(&extd_check_task_wakeup));
 		if (ret < 0) {

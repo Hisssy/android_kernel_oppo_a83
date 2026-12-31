@@ -624,7 +624,7 @@ int work_thread(void *data)
                  }
 
                  interation++;
-                 ssleep(THREAD_SLEEP_VALUE);
+                 msleep_idle(THREAD_SLEEP_VALUE * 1000);
         }
 
         do_exit(0);

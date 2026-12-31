@@ -1206,7 +1206,7 @@ static int irq_bh_worker(void *arg)
 	struct notification_queue *rx = mcp_ctx.nq.rx;
 
 	while (mcp_ctx.irq_bh_active) {
-		wait_for_completion_killable(&mcp_ctx.irq_bh_complete);
+		wait_for_completion_idle_killable(&mcp_ctx.irq_bh_complete);
 
 		/* Deal with all pending notifications in one go */
 		while ((rx->hdr.write_cnt - rx->hdr.read_cnt) > 0) {

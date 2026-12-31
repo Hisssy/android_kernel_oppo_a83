@@ -139,7 +139,7 @@ static int tee_scheduler(void *arg)
 				    (timeout_ms > DEFAULT_TIMEOUT_MS))
 					timeout_ms = DEFAULT_TIMEOUT_MS;
 
-				if (!wait_for_completion_timeout(
+				if (!wait_for_completion_idle_timeout(
 					&sched_ctx.idle_complete,
 					msecs_to_jiffies(timeout_ms))) {
 					if (infinite_timeout)

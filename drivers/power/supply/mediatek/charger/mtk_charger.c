@@ -1878,7 +1878,7 @@ static int charger_routine_thread(void *arg)
 	int bat_current, chg_current;
 
 	while (1) {
-		wait_event(info->wait_que,
+		wait_event_idle(info->wait_que,
 			(info->charger_thread_timeout == true));
 
 		mutex_lock(&info->charger_lock);

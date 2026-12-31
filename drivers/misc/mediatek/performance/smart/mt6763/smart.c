@@ -819,7 +819,7 @@ static int tsmart_thread(void *ptr)
 	while (!kthread_should_stop()) {
 
 		while (!atomic_read(&tsmart.event))
-			wait_event(tsmart.wq, atomic_read(&tsmart.event));
+			wait_event_idle(tsmart.wq, atomic_read(&tsmart.event));
 		atomic_dec(&tsmart.event);
 
 		spin_lock_irqsave(&tsmart.smart_lock, flags);

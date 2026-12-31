@@ -979,7 +979,7 @@ static int _primary_path_idlemgr_monitor_thread(void *data)
 	int ret = 0;
 	unsigned long long interval = 0;
 
-	msleep(16000);
+	msleep_idle(16000);
 	while (1) {
 		if (idle_test_enable == 0) {
 			ret = wait_event_interruptible(
@@ -1008,8 +1008,7 @@ static int _primary_path_idlemgr_monitor_thread(void *data)
 
 			if (primary_get_state() != DISP_ALIVE) {
 				primary_display_manual_unlock();
-				primary_display_wait_state(
-				    DISP_ALIVE, MAX_SCHEDULE_TIMEOUT);
+				primary_display_idle_wait_for_resume();
 				continue;
 			}
 
@@ -1479,7 +1478,7 @@ static int _external_path_idlemgr_monitor_thread(void *data)
 {
 	int ret = 0;
 
-	msleep(16000);
+	msleep_idle(16000);
 	while (1) {
 		msleep_interruptible(100); /* 100ms */
 		ret = wait_event_interruptible(

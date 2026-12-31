@@ -545,6 +545,14 @@ void debug_print_power_mode_check(enum mtkfb_power_mode prev,
 #define __primary_display_wait_state(condition, timeout)                      \
 	wait_event_timeout(display_state_wait_queue, condition, timeout)
 
+/* The idle monitor has no work while the panel is off. Keep timed and
+ * transition waits in primary_display_wait_state() load-accounted.
+ */
+void primary_display_idle_wait_for_resume(void)
+{
+	wait_event_idle(display_state_wait_queue, primary_get_state() == DISP_ALIVE);
+}
+
 long primary_display_wait_state(enum DISP_POWER_STATE state, long timeout)
 {
 	long ret;
@@ -5667,7 +5675,7 @@ static int decouple_trigger_worker_thread(void *data)
 	sched_setscheduler(current, SCHED_RR, &param);
 
 	while (1) {
-		wait_event(decouple_trigger_wq,
+		wait_event_idle(decouple_trigger_wq,
 			   atomic_read(&decouple_trigger_event));
 		dpmgr_wait_event(pgc->dpmgr_handle, DISP_PATH_EVENT_IF_VSYNC);
 
